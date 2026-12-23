@@ -1,0 +1,13 @@
+// The connection URL lives in prisma.config.ts (Prisma 7).
+// No models yet: the skeleton has no business tables.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
