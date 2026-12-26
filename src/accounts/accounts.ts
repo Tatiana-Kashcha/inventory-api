@@ -7,7 +7,7 @@ import {
   type PrismaClient,
 } from '../generated/prisma/client.js';
 import { isValidDisplayName, isValidLogin, normalizeLogin } from './login.js';
-import { hashPassword } from './password-hashing.js';
+import { hashPassword, verifyPassword } from './password-hashing.js';
 import { checkPassword } from './password-policy.js';
 
 export function isRole(value: string): value is Role {
@@ -145,6 +145,44 @@ export async function setPassword(
     }
     throw error;
   }
+}
+
+// Changes the signed-in Staff member's own password and ends their session,
+// so every token of every device stops working. A wrong current password is
+// refused with `400 current_password_incorrect` and does not count toward
+// the sign-in lock.
+export async function changeOwnPassword(
+  prisma: PrismaClient,
+  account: Account,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  if (!(await verifyPassword(currentPassword, account.passwordHash))) {
+    throw currentPasswordIncorrect();
+  }
+  requireValidPassword(newPassword);
+  const passwordHash = await hashPassword(newPassword);
+  await prisma.$transaction(async (tx) => {
+    // The current password was checked against the hash read before this
+    // transaction. If the password changed since then (for example an Admin
+    // set a new one), the given current password is no longer current.
+    const { count } = await tx.account.updateMany({
+      where: { id: account.id, passwordHash: account.passwordHash },
+      data: { passwordHash },
+    });
+    if (count === 0) {
+      throw currentPasswordIncorrect();
+    }
+    await tx.session.deleteMany({ where: { accountId: account.id } });
+  });
+}
+
+function currentPasswordIncorrect(): DomainError {
+  return new DomainError(
+    400,
+    'current_password_incorrect',
+    'The current password is wrong.',
+  );
 }
 
 // Deactivates an Account and ends its session at once. Refused with

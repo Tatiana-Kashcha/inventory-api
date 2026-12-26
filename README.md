@@ -75,17 +75,25 @@ All devices of an Account share one session. A sign-in on another device
 joins the active session and keeps its expiry. Signing out on any device signs
 out every device.
 
-| Endpoint            | Access    | Result                                 |
-| ------------------- | --------- | -------------------------------------- |
-| `POST /auth/login`  | public    | `200 { token, expiresAt, account }`    |
-| `POST /auth/logout` | signed in | `204`, every device of the Account out |
-| `GET /auth/me`      | signed in | `200 { expiresAt, account }`           |
+| Endpoint              | Access    | Request                          | Result                                 |
+| --------------------- | --------- | -------------------------------- | -------------------------------------- |
+| `POST /auth/login`    | public    | `login`, `password`              | `200 { token, expiresAt, account }`    |
+| `POST /auth/logout`   | signed in | —                                | `204`, every device of the Account out |
+| `GET /auth/me`        | signed in | —                                | `200 { expiresAt, account }`           |
+| `POST /auth/password` | signed in | `currentPassword`, `newPassword` | `204`, every device of the Account out |
+
+`POST /auth/password` changes the Staff member's own password. After the
+change every token of the Account stops working, so the Staff member signs in
+again with the new password. A wrong current password returns
+`400 current_password_incorrect` and changes nothing; it does not count as a
+failed sign-in. A new password that breaks the password rules returns
+`400 password_invalid`.
 
 Errors have the shape `{ "statusCode": 401, "code": "invalid_token", "message": "..." }`.
 Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
 `invalid_login`, `login_taken`, `not_found`, `last_admin`,
-`password_invalid`. A `password_invalid`
+`password_invalid`, `current_password_incorrect`. A `password_invalid`
 error also has `"violations"`, the list of broken password rules.
 
 ## Accounts
