@@ -8,6 +8,8 @@ export default defineConfig({
     root: './',
     include: ['**/*.e2e-spec.ts'],
     globalSetup: ['./test/e2e-global-setup.ts'],
+    // All files share one SQLite file: run them one after another.
+    fileParallelism: false,
     // Set before the app loads .env, so the e2e run never touches the dev database.
     env: { DATABASE_URL: E2E_DATABASE_URL },
   },

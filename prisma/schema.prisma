@@ -1,5 +1,4 @@
 // The connection URL lives in prisma.config.ts (Prisma 7).
-// No models yet: the skeleton has no business tables.
 
 generator client {
   provider            = "prisma-client"
@@ -10,4 +9,44 @@ generator client {
 
 datasource db {
   provider = "sqlite"
+}
+
+enum Role {
+  storekeeper
+  admin
+}
+
+// A Staff member's Account. Admins and Storekeepers share this table.
+model Account {
+  id           Int      @id @default(autoincrement())
+  // Stored lowercase.
+  login        String   @unique
+  displayName  String
+  passwordHash String
+  role         Role
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  session      Session?
+}
+
+// The one shared session of an Account (ADR-0003).
+model Session {
+  id        Int            @id @default(autoincrement())
+  accountId Int            @unique
+  account   Account        @relation(fields: [accountId], references: [id])
+  expiresAt DateTime
+  createdAt DateTime       @default(now())
+  tokens    SessionToken[]
+}
+
+// One token per device. Only a SHA-256 hash of the token is stored.
+model SessionToken {
+  id        Int      @id @default(autoincrement())
+  sessionId Int
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  createdAt DateTime @default(now())
+
+  @@index([sessionId])
 }

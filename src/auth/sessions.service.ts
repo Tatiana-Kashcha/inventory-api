@@ -1,0 +1,119 @@
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHash, randomBytes } from 'node:crypto';
+import { normalizeLogin } from '../accounts/login.js';
+import {
+  prepareDummyHash,
+  verifyAgainstDummy,
+  verifyPassword,
+} from '../accounts/password-hashing.js';
+import { DomainError } from '../common/domain-error.js';
+import type { Account } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { parseSessionTtlDays } from './session-ttl.js';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const TOKEN_BYTES = 32;
+// 32 bytes in base64url without padding.
+const TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+
+export interface SignInResult {
+  token: string;
+  expiresAt: Date;
+  account: Account;
+}
+
+export interface Authenticated {
+  account: Account;
+  expiresAt: Date;
+}
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export function invalidToken(): DomainError {
+  return new DomainError(
+    401,
+    'invalid_token',
+    'The token is missing or not valid.',
+  );
+}
+
+@Injectable()
+export class SessionsService implements OnModuleInit {
+  private readonly ttlMs: number;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    config: ConfigService,
+  ) {
+    this.ttlMs =
+      parseSessionTtlDays(config.get<string>('SESSION_TTL_DAYS')) * DAY_MS;
+  }
+
+  // Computed at start-up, so the first sign-in with an unknown login takes
+  // as long as any other.
+  async onModuleInit(): Promise<void> {
+    await prepareDummyHash();
+  }
+
+  async signIn(login: string, password: string): Promise<SignInResult> {
+    const account = await this.prisma.account.findUnique({
+      where: { login: normalizeLogin(login) },
+    });
+    if (!account) {
+      await verifyAgainstDummy(password);
+      throw this.invalidCredentials();
+    }
+    if (!(await verifyPassword(password, account.passwordHash))) {
+      throw this.invalidCredentials();
+    }
+
+    const token = randomBytes(TOKEN_BYTES).toString('base64url');
+    const expiresAt = new Date(Date.now() + this.ttlMs);
+    await this.prisma.$transaction([
+      // Ticket 02 replaces this with joining an active session.
+      this.prisma.session.deleteMany({ where: { accountId: account.id } }),
+      this.prisma.session.create({
+        data: {
+          accountId: account.id,
+          expiresAt,
+          tokens: { create: { tokenHash: hashToken(token) } },
+        },
+      }),
+    ]);
+    return { token, expiresAt, account };
+  }
+
+  // Resolves a raw token to its Account and session, or throws
+  // `401 invalid_token` / `401 session_expired`.
+  async authenticate(token: string): Promise<Authenticated> {
+    if (!TOKEN_FORMAT.test(token)) {
+      throw invalidToken();
+    }
+    const sessionToken = await this.prisma.sessionToken.findUnique({
+      where: { tokenHash: hashToken(token) },
+      include: { session: { include: { account: true } } },
+    });
+    if (!sessionToken) {
+      throw invalidToken();
+    }
+    const { session } = sessionToken;
+    if (Date.now() >= session.expiresAt.getTime()) {
+      throw new DomainError(401, 'session_expired', 'The session has expired.');
+    }
+    return {
+      account: session.account,
+      expiresAt: session.expiresAt,
+    };
+  }
+
+  private invalidCredentials(): DomainError {
+    return new DomainError(
+      401,
+      'invalid_credentials',
+      'The login or the password is wrong.',
+    );
+  }
+}

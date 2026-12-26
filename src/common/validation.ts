@@ -1,0 +1,27 @@
+import { DomainError } from './domain-error.js';
+
+// Reads the named string fields from a request body, or throws
+// `400 validation_failed` when the body is not an object or a field is
+// missing or not a string.
+export function requireStringFields<K extends string>(
+  body: unknown,
+  fields: readonly K[],
+): Record<K, string> {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw validationFailed('The request body must be a JSON object.');
+  }
+  const record = body as Record<string, unknown>;
+  const result = {} as Record<K, string>;
+  for (const field of fields) {
+    const value = record[field];
+    if (typeof value !== 'string') {
+      throw validationFailed(`The field "${field}" must be a string.`);
+    }
+    result[field] = value;
+  }
+  return result;
+}
+
+export function validationFailed(message: string): DomainError {
+  return new DomainError(400, 'validation_failed', message);
+}

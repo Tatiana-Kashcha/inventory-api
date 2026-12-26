@@ -2,7 +2,8 @@
 
 Inventory API for a small shop. Built with Nest.js, Prisma and SQLite.
 
-The project is a skeleton: it has only the `GET /health` endpoint.
+Staff members sign in with a login and a password. Every endpoint except
+`GET /health` and `POST /auth/login` requires a signed-in Staff member.
 
 ## Requirements
 
@@ -36,12 +37,56 @@ curl http://localhost:3000/health
 `GET /health` runs `SELECT 1` on the database. It returns `200` when the
 database answers and `503` when it does not.
 
+## HTTPS
+
+The API itself speaks plain HTTP. Passwords and tokens must never travel in
+plain text, so in any deployment reachable over a network put the API behind a
+reverse proxy (for example nginx or Caddy) that provides HTTPS.
+
+## First Admin
+
+The API has no self-registration (ADR-0004). Create the first Admin on the
+server:
+
+```sh
+npm run build   # once, if dist/ is missing or older than the source
+npm run admin:create -- --login <login> --name "<display name>"
+```
+
+The script runs the built code in `dist/`. It first checks the login and the
+display name, then asks for the password twice without showing
+it, and creates an Account with the `admin` role. It refuses a taken login, a
+login outside the format (3–32 characters: `a–z`, `0–9`, `.`, `-`, `_`) and a
+password that breaks the password rules, and lists the broken rules. It exits
+with a non-zero code on any error. It can run while the API is running.
+
+If nobody can sign in as an Admin any more, create a new Admin with the same
+script.
+
+Password rules: 8–128 characters, printable ASCII without space, at least one
+uppercase letter, one lowercase letter, one digit and one special character.
+
+## Authentication
+
+Sign in to get a token, then send it in the `Authorization: Bearer <token>`
+header. The session ends `SESSION_TTL_DAYS` days after sign-in.
+
+| Endpoint           | Access    | Result                              |
+| ------------------ | --------- | ----------------------------------- |
+| `POST /auth/login` | public    | `200 { token, expiresAt, account }` |
+| `GET /auth/me`     | signed in | `200 { expiresAt, account }`        |
+
+Errors have the shape `{ "statusCode": 401, "code": "invalid_token", "message": "..." }`.
+Clients rely on `code`: `invalid_credentials`, `invalid_token`,
+`session_expired`, `validation_failed`.
+
 ## Configuration
 
-| Variable       | Default                    | Meaning                                       |
-| -------------- | -------------------------- | --------------------------------------------- |
-| `DATABASE_URL` | `file:./data/inventory.db` | SQLite file, relative to the project root     |
-| `PORT`         | `3000`                     | HTTP port                                     |
+| Variable           | Default                    | Meaning                                      |
+| ------------------ | -------------------------- | -------------------------------------------- |
+| `DATABASE_URL`     | `file:./data/inventory.db` | SQLite file, relative to the project root    |
+| `PORT`             | `3000`                     | HTTP port                                    |
+| `SESSION_TTL_DAYS` | `7`                        | Session lifetime in days, a positive integer |
 
 ## Tests and checks
 
@@ -66,6 +111,10 @@ npm run prisma:migrate   # create and apply a migration after a schema change
 ```
 prisma/            Prisma schema and migrations
 prisma.config.ts   Prisma CLI config (database URL, migrations path)
+src/accounts/      Account rules, password policy and hashing, Admin bootstrap
+src/auth/          sign-in, sessions, the global auth guard
+src/cli/           CLI scripts (admin:create)
+src/common/        error shape and request validation
 src/health/        GET /health
 src/prisma/        PrismaService and PrismaModule
 src/generated/     generated Prisma client (not committed)
