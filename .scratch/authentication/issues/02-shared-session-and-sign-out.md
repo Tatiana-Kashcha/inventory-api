@@ -4,14 +4,14 @@
 
 **Blocked by:** 01 (First Admin signs in).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Sign-in while the Account has an active session adds a new token to that session; the response `expiresAt` is the session's original expiry, not a new one.
-- [ ] Sign-in when the Account's session has expired replaces it with a new session.
-- [ ] Both tokens of a shared session work for `GET /auth/me` and expire at the same moment.
-- [ ] `POST /auth/logout` returns `204` and ends the session: every token of the Account then gets `401 invalid_token`.
-- [ ] `POST /auth/logout` with an expired token returns `401 session_expired` and changes nothing.
-- [ ] Every successful sign-in deletes all expired sessions in the database.
-- [ ] E2e tests (seam 1) cover the two-device scenarios, sign-out from either device and expiry with a faked `Date`.
-- [ ] The README endpoint list includes `POST /auth/logout`.
-- [ ] `npm run lint`, `npm test` and `npm run test:e2e` pass.
+- [x] Sign-in while the Account has an active session adds a new token to that session; the response `expiresAt` is the session's original expiry, not a new one.
+- [x] Sign-in when the Account's session has expired replaces it with a new session.
+- [x] Both tokens of a shared session work for `GET /auth/me` and expire at the same moment.
+- [x] `POST /auth/logout` returns `204` and ends the session: every token of the Account then gets `401 invalid_token`.
+- [x] `POST /auth/logout` with an expired token returns `401 session_expired` and changes nothing.
+- [x] Every successful sign-in deletes all expired sessions in the database.
+- [x] E2e tests (seam 1) cover the two-device scenarios, sign-out from either device and expiry with a faked `Date`.
+- [x] The README endpoint list includes `POST /auth/logout`.
+- [x] `npm run lint`, `npm test` and `npm run test:e2e` pass.
