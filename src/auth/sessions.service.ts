@@ -11,6 +11,7 @@ import { DomainError } from '../common/domain-error.js';
 import type { Account } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { parseSessionTtlDays } from './session-ttl.js';
+import { SignInLock } from './sign-in-lock.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKEN_BYTES = 32;
@@ -46,6 +47,7 @@ export class SessionsService implements OnModuleInit {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly signInLock: SignInLock,
     config: ConfigService,
   ) {
     this.ttlMs =
@@ -59,14 +61,11 @@ export class SessionsService implements OnModuleInit {
   }
 
   async signIn(login: string, password: string): Promise<SignInResult> {
-    const account = await this.prisma.account.findUnique({
-      where: { login: normalizeLogin(login) },
-    });
+    const normalizedLogin = normalizeLogin(login);
+    const account = await this.signInLock.attempt(normalizedLogin, () =>
+      this.checkCredentials(normalizedLogin, password),
+    );
     if (!account) {
-      await verifyAgainstDummy(password);
-      throw this.invalidCredentials();
-    }
-    if (!(await verifyPassword(password, account.passwordHash))) {
       throw this.invalidCredentials();
     }
 
@@ -126,6 +125,23 @@ export class SessionsService implements OnModuleInit {
   // Ends the Account's session: every token of every device stops working.
   async endSession(accountId: number): Promise<void> {
     await this.prisma.session.deleteMany({ where: { accountId } });
+  }
+
+  // The Account when the password matches; otherwise undefined.
+  private async checkCredentials(
+    normalizedLogin: string,
+    password: string,
+  ): Promise<Account | undefined> {
+    const account = await this.prisma.account.findUnique({
+      where: { login: normalizedLogin },
+    });
+    if (!account) {
+      await verifyAgainstDummy(password);
+      return undefined;
+    }
+    return (await verifyPassword(password, account.passwordHash))
+      ? account
+      : undefined;
   }
 
   private invalidCredentials(): DomainError {
