@@ -4,14 +4,14 @@
 
 **Blocked by:** 04 (Admin creates and lists Accounts).
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `PATCH /staff/:id` with `role` and/or `displayName` returns `200` and the updated Account data; at least one field is required, otherwise `400 validation_failed`.
-- [ ] An invalid role or display name returns `400 validation_failed`; an unknown id returns `404 not_found`.
-- [ ] A Storekeeper promoted to Admin can call `/staff` on their next request without signing in again; an Admin demoted to Storekeeper gets `403 forbidden` on their next request.
-- [ ] Changing the role of the last active Admin to `storekeeper` returns `409 last_admin` and changes nothing.
-- [ ] An Admin can change their own role when another active Admin exists.
-- [ ] The last-Admin check is written so that deactivation (ticket 06) can reuse it.
-- [ ] E2e tests (seam 1) cover both fields, the next-request effect, `404` and `409 last_admin`.
-- [ ] The README endpoint list includes `PATCH /staff/:id`.
-- [ ] `npm run lint`, `npm test` and `npm run test:e2e` pass.
+- [x] `PATCH /staff/:id` with `role` and/or `displayName` returns `200` and the updated Account data; at least one field is required, otherwise `400 validation_failed`.
+- [x] An invalid role or display name returns `400 validation_failed`; an unknown id returns `404 not_found`.
+- [x] A Storekeeper promoted to Admin can call `/staff` on their next request without signing in again; an Admin demoted to Storekeeper gets `403 forbidden` on their next request.
+- [x] Changing the role of the last active Admin to `storekeeper` returns `409 last_admin` and changes nothing.
+- [x] An Admin can change their own role when another active Admin exists.
+- [x] The last-Admin check is written so that deactivation (ticket 06) can reuse it.
+- [x] E2e tests (seam 1) cover both fields, the next-request effect, `404` and `409 last_admin`.
+- [x] The README endpoint list includes `PATCH /staff/:id`.
+- [x] `npm run lint`, `npm test` and `npm run test:e2e` pass.
