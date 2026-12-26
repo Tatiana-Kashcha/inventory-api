@@ -22,6 +22,31 @@ export function requireStringFields<K extends string>(
   return result;
 }
 
+// Reads the named optional string fields from a request body, or throws
+// `400 validation_failed` when the body is not an object or a present field
+// is not a string. Absent fields are left out of the result.
+export function optionalStringFields<K extends string>(
+  body: unknown,
+  fields: readonly K[],
+): Partial<Record<K, string>> {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw validationFailed('The request body must be a JSON object.');
+  }
+  const record = body as Record<string, unknown>;
+  const result: Partial<Record<K, string>> = {};
+  for (const field of fields) {
+    const value = record[field];
+    if (value === undefined) {
+      continue;
+    }
+    if (typeof value !== 'string') {
+      throw validationFailed(`The field "${field}" must be a string.`);
+    }
+    result[field] = value;
+  }
+  return result;
+}
+
 export function validationFailed(message: string): DomainError {
   return new DomainError(400, 'validation_failed', message);
 }

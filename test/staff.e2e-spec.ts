@@ -11,11 +11,12 @@ import {
 
 let app: INestApplication<App>;
 let adminToken: string;
+let adminId: number;
 
 beforeAll(async () => {
   app = await createTestApp();
   const login = uniqueLogin('admin');
-  await createTestAdmin(app, login);
+  adminId = (await createTestAdmin(app, login)).id;
   adminToken = await signIn(app, login);
 });
 
@@ -232,5 +233,184 @@ describe('POST /staff errors (e2e)', () => {
     await postStaff(newAccount({ login, role: 'owner' })).expect(400);
 
     await postStaff(newAccount({ login })).expect(201);
+  });
+});
+
+const patchStaff = (id: unknown, body: unknown, token = adminToken) =>
+  request(app.getHttpServer())
+    .patch(`/staff/${String(id)}`)
+    .set('Authorization', `Bearer ${token}`)
+    .send(body as object);
+
+describe('PATCH /staff/:id (e2e)', () => {
+  it('changes the display name and returns the updated Account data', async () => {
+    const body = newAccount();
+    const created = await postStaff(body).expect(201);
+
+    const res = await patchStaff(created.body.id, {
+      displayName: 'Ivan Petrenko-Shevchenko',
+    }).expect(200);
+
+    expect(res.body).toEqual({
+      id: created.body.id,
+      login: body.login,
+      displayName: 'Ivan Petrenko-Shevchenko',
+      role: 'storekeeper',
+      active: true,
+      createdAt: created.body.createdAt,
+      updatedAt: expect.any(String),
+    });
+    const list = await getStaff().expect(200);
+    expect(
+      (list.body as { id: number; displayName: string }[]).find(
+        (account) => account.id === created.body.id,
+      )?.displayName,
+    ).toBe('Ivan Petrenko-Shevchenko');
+  });
+});
+
+describe('PATCH /staff/:id role change (e2e)', () => {
+  it('lets a Storekeeper promoted to Admin use /staff on the next request without signing in again', async () => {
+    const body = newAccount();
+    const created = await postStaff(body).expect(201);
+    const token = await signIn(app, body.login);
+    await getStaff(token).expect(403);
+
+    const res = await patchStaff(created.body.id, { role: 'admin' }).expect(
+      200,
+    );
+
+    expect(res.body.role).toBe('admin');
+    await getStaff(token).expect(200);
+  });
+
+  it('refuses /staff with 403 forbidden on the next request of an Admin demoted to Storekeeper', async () => {
+    const body = newAccount({ role: 'admin' });
+    const created = await postStaff(body).expect(201);
+    const token = await signIn(app, body.login);
+    await getStaff(token).expect(200);
+
+    const res = await patchStaff(created.body.id, {
+      role: 'storekeeper',
+    }).expect(200);
+
+    expect(res.body.role).toBe('storekeeper');
+    const after = await getStaff(token).expect(403);
+    expect(after.body.code).toBe('forbidden');
+  });
+
+  it('changes the role and the display name in one request', async () => {
+    const created = await postStaff(newAccount()).expect(201);
+
+    const res = await patchStaff(created.body.id, {
+      role: 'admin',
+      displayName: 'Olena',
+    }).expect(200);
+
+    expect(res.body).toMatchObject({ role: 'admin', displayName: 'Olena' });
+  });
+});
+
+describe('PATCH /staff/:id errors (e2e)', () => {
+  const errorBody = (statusCode: number, code: string) => ({
+    statusCode,
+    code,
+    message: expect.any(String),
+  });
+
+  it.each([
+    ['an empty body', {}],
+    ['only unknown fields', { login: 'other.login' }],
+    ['an empty display name', { displayName: '' }],
+    ['a display name of 101 characters', { displayName: 'x'.repeat(101) }],
+    ['a display name that is not a string', { displayName: 5 }],
+    ['an unknown role', { role: 'owner' }],
+    ['a role in another letter case', { role: 'Admin' }],
+    ['a role that is not a string', { role: null }],
+    [
+      'a valid role and an invalid display name',
+      { role: 'admin', displayName: '' },
+    ],
+  ])(
+    'returns 400 validation_failed for %s and changes nothing',
+    async (_case, body) => {
+      const created = await postStaff(newAccount()).expect(201);
+
+      const res = await patchStaff(created.body.id, body).expect(400);
+
+      expect(res.body).toEqual(errorBody(400, 'validation_failed'));
+      const list = await getStaff().expect(200);
+      expect(
+        (list.body as { id: number }[]).find(
+          (account) => account.id === created.body.id,
+        ),
+      ).toMatchObject({ role: 'storekeeper', displayName: 'Ivan Petrenko' });
+    },
+  );
+});
+
+describe('PATCH /staff/:id unknown Account (e2e)', () => {
+  it.each([
+    ['an id with no Account', '999999999'],
+    ['an id that is not a number', 'abc'],
+    ['an id that is not an integer', '1.5'],
+    ['an id with a leading zero', '01'],
+  ])('returns 404 not_found for %s', async (_case, id) => {
+    const res = await patchStaff(id, { displayName: 'Nobody' }).expect(404);
+
+    expect(res.body).toEqual({
+      statusCode: 404,
+      code: 'not_found',
+      message: expect.any(String),
+    });
+  });
+});
+
+describe('PATCH /staff/:id last Admin (e2e)', () => {
+  it('lets an Admin change their own role when another active Admin exists', async () => {
+    const body = newAccount({ role: 'admin' });
+    const created = await postStaff(body).expect(201);
+    const token = await signIn(app, body.login);
+
+    const res = await patchStaff(
+      created.body.id,
+      { role: 'storekeeper' },
+      token,
+    ).expect(200);
+
+    expect(res.body.role).toBe('storekeeper');
+    await getStaff(token).expect(403);
+  });
+
+  // The rule counts every active Admin in the shared e2e database, so this
+  // test first demotes all of them except this file's Admin.
+  it('returns 409 last_admin when the last active Admin would become a Storekeeper, and changes nothing', async () => {
+    const list = await getStaff().expect(200);
+    const otherAdmins = (
+      list.body as { id: number; role: string; active: boolean }[]
+    ).filter(
+      (account) =>
+        account.role === 'admin' && account.active && account.id !== adminId,
+    );
+    for (const account of otherAdmins) {
+      await patchStaff(account.id, { role: 'storekeeper' }).expect(200);
+    }
+
+    const res = await patchStaff(adminId, {
+      role: 'storekeeper',
+      displayName: 'Changed',
+    }).expect(409);
+
+    expect(res.body).toEqual({
+      statusCode: 409,
+      code: 'last_admin',
+      message: expect.any(String),
+    });
+    const after = await getStaff().expect(200);
+    expect(
+      (after.body as { id: number }[]).find(
+        (account) => account.id === adminId,
+      ),
+    ).toMatchObject({ role: 'admin', displayName: 'Test Admin' });
   });
 });

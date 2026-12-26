@@ -85,3 +85,77 @@ export function loginTaken(): DomainError {
 export function listAccounts(prisma: PrismaClient): Promise<Account[]> {
   return prisma.account.findMany({ orderBy: { login: 'asc' } });
 }
+
+export interface AccountChange {
+  displayName?: string;
+  role?: Role;
+}
+
+// Changes the role and/or the display name of an Account.
+// Throws `404 not_found` for an unknown id.
+export async function changeAccount(
+  prisma: PrismaClient,
+  id: number,
+  change: AccountChange,
+): Promise<Account> {
+  if (
+    change.displayName !== undefined &&
+    !isValidDisplayName(change.displayName)
+  ) {
+    throw validationFailed('A display name must have 1–100 characters.');
+  }
+  try {
+    return await keepingAnActiveAdmin(prisma, (tx) =>
+      tx.account.update({
+        where: { id },
+        data: { displayName: change.displayName, role: change.role },
+      }),
+    );
+  } catch (error) {
+    if (isRecordNotFound(error)) {
+      throw accountNotFound();
+    }
+    throw error;
+  }
+}
+
+export function accountNotFound(): DomainError {
+  return new DomainError(404, 'not_found', 'No Account has this id.');
+}
+
+// Prisma's error for an update or delete of a row that does not exist.
+function isRecordNotFound(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2025'
+  );
+}
+
+// Runs `update` in a transaction and refuses it with `409 last_admin` when
+// no active Admin remains afterwards. The check runs after the change, in the
+// same transaction, so a refused change is rolled back and leaves nothing
+// changed. For every change that can take away an Admin: a role change and a
+// deactivation.
+export async function keepingAnActiveAdmin<T>(
+  prisma: PrismaClient,
+  update: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    const result = await update(tx);
+    const activeAdmins = await tx.account.count({
+      where: { role: Role.admin, active: true },
+    });
+    if (activeAdmins === 0) {
+      throw lastAdmin();
+    }
+    return result;
+  });
+}
+
+function lastAdmin(): DomainError {
+  return new DomainError(
+    409,
+    'last_admin',
+    'This change would leave the shop without an active Admin.',
+  );
+}

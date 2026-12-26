@@ -84,7 +84,8 @@ out every device.
 Errors have the shape `{ "statusCode": 401, "code": "invalid_token", "message": "..." }`.
 Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
-`invalid_login`, `login_taken`, `password_invalid`. A `password_invalid`
+`invalid_login`, `login_taken`, `not_found`, `last_admin`,
+`password_invalid`. A `password_invalid`
 error also has `"violations"`, the list of broken password rules.
 
 ## Accounts
@@ -92,14 +93,21 @@ error also has `"violations"`, the list of broken password rules.
 Only an Admin manages Accounts. A Storekeeper gets `403 forbidden` on these
 endpoints.
 
-| Endpoint      | Access | Request                                    | Result                       |
-| ------------- | ------ | ------------------------------------------ | ---------------------------- |
-| `POST /staff` | Admin  | `login`, `displayName`, `password`, `role` | `201` account                |
-| `GET /staff`  | Admin  | —                                          | `200` all accounts, by login |
+| Endpoint           | Access | Request                                    | Result                       |
+| ------------------ | ------ | ------------------------------------------ | ---------------------------- |
+| `POST /staff`      | Admin  | `login`, `displayName`, `password`, `role` | `201` account                |
+| `GET /staff`       | Admin  | —                                          | `200` all accounts, by login |
+| `PATCH /staff/:id` | Admin  | `role` and/or `displayName`                | `200` account                |
 
 `role` is `storekeeper` or `admin`. The login is stored lowercase. An account
 in a response has `id`, `login`, `displayName`, `role`, `active`,
 `createdAt` and `updatedAt`; the password hash never appears.
+
+A role change takes effect on the Staff member's next request; they do not
+need to sign in again. `PATCH /staff/:id` needs at least one of `role` and
+`displayName`. It answers `404 not_found` for an unknown id and
+`409 last_admin` when the change would leave no active Admin. An Admin may
+change their own role while another active Admin exists.
 
 ## Configuration
 
