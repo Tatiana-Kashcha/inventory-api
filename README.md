@@ -83,7 +83,23 @@ out every device.
 
 Errors have the shape `{ "statusCode": 401, "code": "invalid_token", "message": "..." }`.
 Clients rely on `code`: `invalid_credentials`, `invalid_token`,
-`session_expired`, `validation_failed`.
+`session_expired`, `forbidden`, `validation_failed`,
+`invalid_login`, `login_taken`, `password_invalid`. A `password_invalid`
+error also has `"violations"`, the list of broken password rules.
+
+## Accounts
+
+Only an Admin manages Accounts. A Storekeeper gets `403 forbidden` on these
+endpoints.
+
+| Endpoint      | Access | Request                                    | Result                       |
+| ------------- | ------ | ------------------------------------------ | ---------------------------- |
+| `POST /staff` | Admin  | `login`, `displayName`, `password`, `role` | `201` account                |
+| `GET /staff`  | Admin  | —                                          | `200` all accounts, by login |
+
+`role` is `storekeeper` or `admin`. The login is stored lowercase. An account
+in a response has `id`, `login`, `displayName`, `role`, `active`,
+`createdAt` and `updatedAt`; the password hash never appears.
 
 ## Configuration
 
@@ -122,6 +138,7 @@ src/cli/           CLI scripts (admin:create)
 src/common/        error shape and request validation
 src/health/        GET /health
 src/prisma/        PrismaService and PrismaModule
+src/staff/         Admin-only Account management (/staff)
 src/generated/     generated Prisma client (not committed)
 test/              e2e tests and their setup
 docs/adr/          architecture decision records
