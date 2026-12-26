@@ -27,6 +27,12 @@ export class AuthController {
     };
   }
 
+  @Post('logout')
+  @HttpCode(204)
+  async logout(@CurrentAuth() auth: Authenticated): Promise<void> {
+    await this.sessions.endSession(auth.account.id);
+  }
+
   @Get('me')
   me(@CurrentAuth() auth: Authenticated): {
     expiresAt: Date;

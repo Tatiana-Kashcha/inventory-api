@@ -71,10 +71,15 @@ uppercase letter, one lowercase letter, one digit and one special character.
 Sign in to get a token, then send it in the `Authorization: Bearer <token>`
 header. The session ends `SESSION_TTL_DAYS` days after sign-in.
 
-| Endpoint           | Access    | Result                              |
-| ------------------ | --------- | ----------------------------------- |
-| `POST /auth/login` | public    | `200 { token, expiresAt, account }` |
-| `GET /auth/me`     | signed in | `200 { expiresAt, account }`        |
+All devices of an Account share one session. A sign-in on another device
+joins the active session and keeps its expiry. Signing out on any device signs
+out every device.
+
+| Endpoint            | Access    | Result                                 |
+| ------------------- | --------- | -------------------------------------- |
+| `POST /auth/login`  | public    | `200 { token, expiresAt, account }`    |
+| `POST /auth/logout` | signed in | `204`, every device of the Account out |
+| `GET /auth/me`      | signed in | `200 { expiresAt, account }`           |
 
 Errors have the shape `{ "statusCode": 401, "code": "invalid_token", "message": "..." }`.
 Clients rely on `code`: `invalid_credentials`, `invalid_token`,

@@ -71,18 +71,32 @@ export class SessionsService implements OnModuleInit {
     }
 
     const token = randomBytes(TOKEN_BYTES).toString('base64url');
-    const expiresAt = new Date(Date.now() + this.ttlMs);
-    await this.prisma.$transaction([
-      // Ticket 02 replaces this with joining an active session.
-      this.prisma.session.deleteMany({ where: { accountId: account.id } }),
-      this.prisma.session.create({
+    const tokenHash = hashToken(token);
+    const now = Date.now();
+    const expiresAt = await this.prisma.$transaction(async (tx) => {
+      // Every sign-in deletes all expired sessions, the Account's own included.
+      await tx.session.deleteMany({
+        where: { expiresAt: { lte: new Date(now) } },
+      });
+      const session = await tx.session.findUnique({
+        where: { accountId: account.id },
+      });
+      // Join the active session: a new token, the same expiry (ADR-0003).
+      if (session) {
+        await tx.sessionToken.create({
+          data: { sessionId: session.id, tokenHash },
+        });
+        return session.expiresAt;
+      }
+      const created = await tx.session.create({
         data: {
           accountId: account.id,
-          expiresAt,
-          tokens: { create: { tokenHash: hashToken(token) } },
+          expiresAt: new Date(now + this.ttlMs),
+          tokens: { create: { tokenHash } },
         },
-      }),
-    ]);
+      });
+      return created.expiresAt;
+    });
     return { token, expiresAt, account };
   }
 
@@ -107,6 +121,11 @@ export class SessionsService implements OnModuleInit {
       account: session.account,
       expiresAt: session.expiresAt,
     };
+  }
+
+  // Ends the Account's session: every token of every device stops working.
+  async endSession(accountId: number): Promise<void> {
+    await this.prisma.session.deleteMany({ where: { accountId } });
   }
 
   private invalidCredentials(): DomainError {
