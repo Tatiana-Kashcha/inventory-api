@@ -1,10 +1,21 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import {
   accountNotFound,
+  activateAccount,
   changeAccount,
   createAccount,
+  deactivateAccount,
   isRole,
   listAccounts,
+  setPassword,
 } from '../accounts/accounts.js';
 import { toAccountView, type AccountView } from '../accounts/account-view.js';
 import { AdminOnly } from '../auth/admin-only.decorator.js';
@@ -67,6 +78,28 @@ export class StaffController {
       displayName,
     });
     return toAccountView(account);
+  }
+
+  @Post(':id/password')
+  @HttpCode(204)
+  async setPassword(
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<void> {
+    const { password } = requireStringFields(body, ['password']);
+    await setPassword(this.prisma, accountId(id), password);
+  }
+
+  @Post(':id/deactivate')
+  @HttpCode(200)
+  async deactivate(@Param('id') id: string): Promise<AccountView> {
+    return toAccountView(await deactivateAccount(this.prisma, accountId(id)));
+  }
+
+  @Post(':id/activate')
+  @HttpCode(200)
+  async activate(@Param('id') id: string): Promise<AccountView> {
+    return toAccountView(await activateAccount(this.prisma, accountId(id)));
   }
 }
 

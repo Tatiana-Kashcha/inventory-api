@@ -93,11 +93,14 @@ error also has `"violations"`, the list of broken password rules.
 Only an Admin manages Accounts. A Storekeeper gets `403 forbidden` on these
 endpoints.
 
-| Endpoint           | Access | Request                                    | Result                       |
-| ------------------ | ------ | ------------------------------------------ | ---------------------------- |
-| `POST /staff`      | Admin  | `login`, `displayName`, `password`, `role` | `201` account                |
-| `GET /staff`       | Admin  | —                                          | `200` all accounts, by login |
-| `PATCH /staff/:id` | Admin  | `role` and/or `displayName`                | `200` account                |
+| Endpoint                     | Access | Request                                    | Result                                 |
+| ---------------------------- | ------ | ------------------------------------------ | -------------------------------------- |
+| `POST /staff`                | Admin  | `login`, `displayName`, `password`, `role` | `201` account                          |
+| `GET /staff`                 | Admin  | —                                          | `200` all accounts, by login           |
+| `PATCH /staff/:id`           | Admin  | `role` and/or `displayName`                | `200` account                          |
+| `POST /staff/:id/password`   | Admin  | `password`                                 | `204`, every device of the Account out |
+| `POST /staff/:id/deactivate` | Admin  | —                                          | `200` account, every device of it out  |
+| `POST /staff/:id/activate`   | Admin  | —                                          | `200` account                          |
 
 `role` is `storekeeper` or `admin`. The login is stored lowercase. An account
 in a response has `id`, `login`, `displayName`, `role`, `active`,
@@ -108,6 +111,23 @@ need to sign in again. `PATCH /staff/:id` needs at least one of `role` and
 `displayName`. It answers `404 not_found` for an unknown id and
 `409 last_admin` when the change would leave no active Admin. An Admin may
 change their own role while another active Admin exists.
+
+`POST /staff/:id/password` sets a new password for a Staff member who forgot
+theirs. The new password must follow the password rules
+(`400 password_invalid`). Every token of that Account stops working, so the
+Staff member signs in again with the new password.
+
+`POST /staff/:id/deactivate` signs the Account out on every device at once. A
+Deactivated account cannot sign in: it gets `401 invalid_credentials`, the
+same as a wrong password, and the attempt counts as a failed sign-in.
+Deactivation answers `409 last_admin` when no active Admin would remain.
+`POST /staff/:id/activate` lets the Staff member sign in again. Deactivating
+a Deactivated account or activating an active one returns `200` and changes
+nothing. Accounts are never deleted.
+
+An Admin who sets their own password or deactivates themselves through these
+endpoints is signed out too. All three endpoints answer `404 not_found` for an
+unknown id.
 
 ## Configuration
 

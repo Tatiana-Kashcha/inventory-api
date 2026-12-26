@@ -77,6 +77,15 @@ export class SessionsService implements OnModuleInit {
       await tx.session.deleteMany({
         where: { expiresAt: { lte: new Date(now) } },
       });
+      // The password check above ran outside this transaction. If an Admin
+      // deactivated the Account or set a new password since then, the
+      // session they ended must not come back.
+      const current = await tx.account.findUnique({
+        where: { id: account.id },
+      });
+      if (!current?.active || current.passwordHash !== account.passwordHash) {
+        throw this.invalidCredentials();
+      }
       const session = await tx.session.findUnique({
         where: { accountId: account.id },
       });
@@ -109,7 +118,9 @@ export class SessionsService implements OnModuleInit {
       where: { tokenHash: hashToken(token) },
       include: { session: { include: { account: true } } },
     });
-    if (!sessionToken) {
+    // Deactivation ends the session; the `active` check also holds if a
+    // token of a Deactivated account still exists.
+    if (!sessionToken?.session.account.active) {
       throw invalidToken();
     }
     const { session } = sessionToken;
@@ -127,7 +138,9 @@ export class SessionsService implements OnModuleInit {
     await this.prisma.session.deleteMany({ where: { accountId } });
   }
 
-  // The Account when the password matches; otherwise undefined.
+  // The Account when it is active and the password matches; otherwise
+  // undefined. A Deactivated account fails like a wrong password, after the
+  // same password check, so neither the error nor the time reveals its state.
   private async checkCredentials(
     normalizedLogin: string,
     password: string,
@@ -139,9 +152,8 @@ export class SessionsService implements OnModuleInit {
       await verifyAgainstDummy(password);
       return undefined;
     }
-    return (await verifyPassword(password, account.passwordHash))
-      ? account
-      : undefined;
+    const matches = await verifyPassword(password, account.passwordHash);
+    return matches && account.active ? account : undefined;
   }
 
   private invalidCredentials(): DomainError {

@@ -28,15 +28,7 @@ export async function createAccount(
   input: NewAccount,
 ): Promise<Account> {
   const login = validLoginAndName(input);
-  const violations = checkPassword(input.password);
-  if (violations.length > 0) {
-    throw new DomainError(
-      400,
-      'password_invalid',
-      'The password breaks the password rules.',
-      violations,
-    );
-  }
+  requireValidPassword(input.password);
   const passwordHash = await hashPassword(input.password);
   try {
     return await prisma.account.create({
@@ -75,6 +67,20 @@ export function validLoginAndName(input: {
     throw validationFailed('A display name must have 1–100 characters.');
   }
   return login;
+}
+
+// Throws `400 password_invalid` with the broken rules when the password
+// breaks the password policy.
+function requireValidPassword(password: string): void {
+  const violations = checkPassword(password);
+  if (violations.length > 0) {
+    throw new DomainError(
+      400,
+      'password_invalid',
+      'The password breaks the password rules.',
+      violations,
+    );
+  }
 }
 
 export function loginTaken(): DomainError {
@@ -117,6 +123,71 @@ export async function changeAccount(
     }
     throw error;
   }
+}
+
+// Sets a new password for an Account and ends its session, so every token
+// of every device stops working. Throws `404 not_found` for an unknown id.
+export async function setPassword(
+  prisma: PrismaClient,
+  id: number,
+  password: string,
+): Promise<void> {
+  requireValidPassword(password);
+  const passwordHash = await hashPassword(password);
+  try {
+    await prisma.$transaction([
+      prisma.account.update({ where: { id }, data: { passwordHash } }),
+      prisma.session.deleteMany({ where: { accountId: id } }),
+    ]);
+  } catch (error) {
+    if (isRecordNotFound(error)) {
+      throw accountNotFound();
+    }
+    throw error;
+  }
+}
+
+// Deactivates an Account and ends its session at once. Refused with
+// `409 last_admin` when no active Admin would remain. A Deactivated account
+// is returned unchanged. Throws `404 not_found` for an unknown id.
+export function deactivateAccount(
+  prisma: PrismaClient,
+  id: number,
+): Promise<Account> {
+  return keepingAnActiveAdmin(prisma, async (tx) => {
+    const account = await findAccount(tx, id);
+    if (!account.active) {
+      return account;
+    }
+    await tx.session.deleteMany({ where: { accountId: id } });
+    return tx.account.update({ where: { id }, data: { active: false } });
+  });
+}
+
+// Activates a Deactivated account. An active Account is returned unchanged.
+// Throws `404 not_found` for an unknown id.
+export function activateAccount(
+  prisma: PrismaClient,
+  id: number,
+): Promise<Account> {
+  return prisma.$transaction(async (tx) => {
+    const account = await findAccount(tx, id);
+    if (account.active) {
+      return account;
+    }
+    return tx.account.update({ where: { id }, data: { active: true } });
+  });
+}
+
+async function findAccount(
+  tx: Prisma.TransactionClient,
+  id: number,
+): Promise<Account> {
+  const account = await tx.account.findUnique({ where: { id } });
+  if (!account) {
+    throw accountNotFound();
+  }
+  return account;
 }
 
 export function accountNotFound(): DomainError {
