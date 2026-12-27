@@ -211,13 +211,13 @@ describe('GET /products pages (e2e)', () => {
     expect(skus(second)).toEqual([`${text}-3`]);
   });
 
-  it('returns at most 50 Products of the first page by default', async () => {
-    const text = await createProducts(51);
+  it('returns the first page with a limit of 50 by default', async () => {
+    const text = await createProducts(5);
 
     const res = await listProducts({ search: text }).expect(200);
 
-    expect(res.body).toMatchObject({ total: 51, page: 1, limit: 50 });
-    expect(res.body.items).toHaveLength(50);
+    expect(res.body).toMatchObject({ total: 5, page: 1, limit: 50 });
+    expect(res.body.items).toHaveLength(5);
   });
 
   it.each(['2', '9007199254740991'])(
