@@ -18,16 +18,17 @@ enum Role {
 
 // A Staff member's Account. Admins and Storekeepers share this table.
 model Account {
-  id           Int      @id @default(autoincrement())
+  id           Int        @id @default(autoincrement())
   // Stored lowercase.
-  login        String   @unique
+  login        String     @unique
   displayName  String
   passwordHash String
   role         Role
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  active       Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
   session      Session?
+  movements    Movement[]
 }
 
 // The one shared session of an Account (ADR-0003).
@@ -61,16 +62,48 @@ enum Unit {
 
 // A kind of goods the shop keeps in stock, counted in exactly one Unit.
 model Product {
-  id                 Int      @id @default(autoincrement())
+  id                 Int        @id @default(autoincrement())
   name               String
   // Lowercase copy for search: SQLite changes the case of ASCII letters only.
   nameLower          String
   // As entered, without spaces around it.
   sku                String
   // Lowercase copy for uniqueness, search and order.
-  skuLower           String   @unique
+  skuLower           String     @unique
   unit               Unit
   // In thousandths of the Unit. BigInt: can exceed a 32-bit integer.
-  balanceThousandths BigInt   @default(0)
-  createdAt          DateTime @default(now())
+  balanceThousandths BigInt     @default(0)
+  createdAt          DateTime   @default(now())
+  movements          Movement[]
+}
+
+enum MovementKind {
+  receipt
+  issue
+  reversal
+}
+
+// A record that a quantity of one Product entered or left the stock. Rows are
+// only ever added, never changed or deleted (ADR-0005).
+model Movement {
+  id                      Int          @id @default(autoincrement())
+  productId               Int
+  product                 Product      @relation(fields: [productId], references: [id])
+  kind                    MovementKind
+  // In thousandths of the Unit: positive into stock, negative out of it.
+  changeThousandths       BigInt
+  // The Balance of the Product right after this Movement.
+  balanceAfterThousandths BigInt
+  authorId                Int
+  author                  Account      @relation(fields: [authorId], references: [id])
+  note                    String?
+  // Set only on a Reversal: the Movement it cancels. Unique, because a
+  // Movement can be reversed only once.
+  reversalOfId            Int?         @unique
+  reversalOf              Movement?    @relation("Reversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy              Movement?    @relation("Reversal")
+  createdAt               DateTime     @default(now())
+
+  // For the history of one Product, newest first.
+  @@index([productId, id])
 }

@@ -1,5 +1,4 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { parseId } from '../common/id.js';
 import { readPageRequest, type Page } from '../common/pagination.js';
 import { requireStringFields, validationFailed } from '../common/validation.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -9,7 +8,7 @@ import {
   getProduct,
   isUnit,
   listProducts,
-  productNotFound,
+  parseProductId,
 } from './products.js';
 
 // Products. Every route is open to any signed-in Staff member.
@@ -52,14 +51,6 @@ export class ProductsController {
 
   @Get(':id')
   async get(@Param('id') id: string): Promise<ProductView> {
-    return toProductView(await getProduct(this.prisma, productId(id)));
+    return toProductView(await getProduct(this.prisma, parseProductId(id)));
   }
-}
-
-function productId(param: string): number {
-  const id = parseId(param);
-  if (id === undefined) {
-    throw productNotFound();
-  }
-  return id;
 }

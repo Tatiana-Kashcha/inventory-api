@@ -1,4 +1,5 @@
 import { DomainError } from '../common/domain-error.js';
+import { parseId } from '../common/id.js';
 import { itemsBefore, type PageRequest } from '../common/pagination.js';
 import { validationFailed } from '../common/validation.js';
 import {
@@ -77,9 +78,19 @@ function skuTaken(): DomainError {
   return new DomainError(409, 'sku_taken', 'Another Product has this SKU.');
 }
 
+// Reads a Product id from a path parameter, or throws `404 not_found` when the
+// parameter cannot be an id.
+export function parseProductId(param: string): number {
+  const id = parseId(param);
+  if (id === undefined) {
+    throw productNotFound();
+  }
+  return id;
+}
+
 // Throws `404 not_found` for an unknown id.
 export async function getProduct(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   id: number,
 ): Promise<Product> {
   const product = await prisma.product.findUnique({ where: { id } });
@@ -118,6 +129,6 @@ export async function listProducts(
   });
 }
 
-export function productNotFound(): DomainError {
+function productNotFound(): DomainError {
   return new DomainError(404, 'not_found', 'No Product has this id.');
 }

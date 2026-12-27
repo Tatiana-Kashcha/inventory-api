@@ -94,7 +94,7 @@ Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
 `invalid_login`, `login_taken`, `not_found`, `last_admin`,
 `password_invalid`, `current_password_incorrect`, `invalid_sku`,
-`sku_taken`. A `password_invalid`
+`sku_taken`, `invalid_quantity`. A `password_invalid`
 error also has `"violations"`, the list of broken password rules.
 
 ## Accounts
@@ -149,7 +149,7 @@ Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
 | `GET /products/:id` | signed in | —                                              | `200` product          |
 
 A product in a response has `id`, `name`, `sku`, `unit`, `balance` and
-`createdAt`. The `balance` of a new Product is `0`.
+`createdAt`. The `balance` of a new Product is `0`; only Movements change it.
 
 - **Name**: 1–200 characters. Two Products can have the same name.
 - **SKU**: 1–64 characters: `A–Z`, `a–z`, `0–9`, `.`, `-`, `_`, `/`. Any other
@@ -183,6 +183,48 @@ URL-encode Cyrillic text, for example with curl:
 curl -G http://localhost:3000/products -H "Authorization: Bearer <token>" \
   --data-urlencode "search=кава" -d page=1 -d limit=10
 ```
+
+## Movements
+
+Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
+
+| Endpoint                      | Access    | Request                               | Result                  |
+| ----------------------------- | --------- | ------------------------------------- | ----------------------- |
+| `POST /products/:id/receipts` | signed in | `quantity`, optional `note`           | `201` movement          |
+| `GET /products/:id/movements` | signed in | query: `page`, `limit`, both optional | `200` page of movements |
+
+A Receipt brings a Product into stock: its Balance grows by the quantity. A
+Movement is never changed or deleted (ADR-0005).
+
+A movement in a response has:
+
+- `id`, `productId` and `createdAt`;
+- `kind`: `receipt`;
+- `direction`: `in` for goods that came into stock;
+- `quantity`: always positive;
+- `balanceAfter`: the Balance right after the Movement;
+- `author`: `{ id, displayName }`, the Staff member who recorded it, with
+  their current display name;
+- `note`: text or `null`;
+- `reversalOf` and `reversedBy`: always `null` for now.
+
+The API sets the author and the time itself; the request cannot change them.
+
+- **`quantity`**: a JSON number above 0 and at most 1,000,000. It must be whole
+  for `pcs` and `pack` and can have up to three decimal places for `kg`, `m`
+  and `l`. The API never rounds: any other number returns
+  `400 invalid_quantity`. Quantities add up exactly: 0.1 and 0.2 give 0.3.
+- **`note`**: at most 500 characters; spaces around it are removed. A blank note
+  is the same as no note.
+
+A missing `quantity`, one that is not a number, or a bad note returns
+`400 validation_failed`. A refused Receipt changes nothing.
+
+`GET /products/:id/movements` is the history of one Product, newest first. It
+returns `{ items, total, page, limit }` with the same `page` and `limit` rules
+as `GET /products`. A Product without Movements has an empty history.
+
+Both endpoints answer `404 not_found` for an unknown Product.
 
 ## Configuration
 
@@ -220,6 +262,7 @@ src/auth/          sign-in, sessions, the global auth guard
 src/cli/           CLI scripts (admin:create)
 src/common/        error shape, request validation, id parsing, pagination
 src/health/        GET /health
+src/movements/     Receipts and the history of a Product (/products/:id/...)
 src/prisma/        PrismaService and PrismaModule
 src/products/      Products and their Balances (/products)
 src/staff/         Admin-only Account management (/staff)
