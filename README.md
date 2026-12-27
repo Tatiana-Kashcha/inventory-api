@@ -94,8 +94,9 @@ Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
 `invalid_login`, `login_taken`, `not_found`, `last_admin`,
 `password_invalid`, `current_password_incorrect`, `invalid_sku`,
-`sku_taken`, `invalid_quantity`, `insufficient_stock`. A `password_invalid`
-error also has `"violations"`, the list of broken password rules.
+`sku_taken`, `invalid_quantity`, `insufficient_stock`, `not_reversible`,
+`already_reversed`. A `password_invalid` error also has `"violations"`, the list
+of broken password rules.
 
 ## Accounts
 
@@ -188,11 +189,12 @@ curl -G http://localhost:3000/products -H "Authorization: Bearer <token>" \
 
 Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
 
-| Endpoint                      | Access    | Request                               | Result                  |
-| ----------------------------- | --------- | ------------------------------------- | ----------------------- |
-| `POST /products/:id/receipts` | signed in | `quantity`, optional `note`           | `201` movement          |
-| `POST /products/:id/issues`   | signed in | `quantity`, optional `note`           | `201` movement          |
-| `GET /products/:id/movements` | signed in | query: `page`, `limit`, both optional | `200` page of movements |
+| Endpoint                       | Access    | Request                                 | Result                        |
+| ------------------------------ | --------- | --------------------------------------- | ----------------------------- |
+| `POST /products/:id/receipts`  | signed in | `quantity`, optional `note`             | `201` movement                |
+| `POST /products/:id/issues`    | signed in | `quantity`, optional `note`             | `201` movement                |
+| `POST /movements/:id/reversal` | signed in | optional `note`; the body may be absent | `201` movement (the Reversal) |
+| `GET /products/:id/movements`  | signed in | query: `page`, `limit`, both optional   | `200` page of movements       |
 
 A Receipt brings a Product into stock: its Balance grows by the quantity. An
 Issue takes a Product out of stock for any reason, a sale included: its Balance
@@ -204,7 +206,7 @@ The Balance is never negative. An Issue of more than the Balance returns
 A movement in a response has:
 
 - `id`, `productId` and `createdAt`;
-- `kind`: `receipt` or `issue`;
+- `kind`: `receipt`, `issue` or `reversal`;
 - `direction`: `in` for goods that came into stock, `out` for goods that left
   it;
 - `quantity`: always positive;
@@ -212,7 +214,8 @@ A movement in a response has:
 - `author`: `{ id, displayName }`, the Staff member who recorded it, with
   their current display name;
 - `note`: text or `null`;
-- `reversalOf` and `reversedBy`: always `null` for now.
+- `reversalOf`: the id of the Movement that this Reversal cancels, or `null`;
+- `reversedBy`: the id of the Reversal that cancels this Movement, or `null`.
 
 The API sets the author and the time itself; the request cannot change them.
 
@@ -230,7 +233,38 @@ A missing `quantity`, one that is not a number, or a bad note returns
 returns `{ items, total, page, limit }` with the same `page` and `limit` rules
 as `GET /products`. A Product without Movements has an empty history.
 
-All three endpoints answer `404 not_found` for an unknown Product.
+The three `/products/:id/...` endpoints answer `404 not_found` for an unknown
+Product.
+
+### Fix a mistaken Movement
+
+1. Send `POST /movements/:id/reversal` with the id of the mistaken Receipt or
+   Issue. The API records a Reversal: a new Movement of the same quantity in the
+   opposite direction, with its own author and time.
+2. Record the correct Receipt or Issue as a new Movement.
+
+```sh
+curl -X POST http://localhost:3000/movements/42/reversal \
+  -H "Authorization: Bearer <token>"
+```
+
+Any Staff member can reverse a Movement of any other. Both Movements stay in the
+history and point at each other through `reversalOf` and `reversedBy`.
+
+The body is optional. Send a note as JSON with `Content-Type: application/json`. A
+body that the API cannot read, for example `text/plain`, returns
+`400 validation_failed`, so that a note is never lost.
+
+A refused Reversal changes nothing. When several errors apply, the first one in
+this order is returned:
+
+1. `404 not_found`: no Movement has this id.
+2. `409 not_reversible`: the Movement is itself a Reversal. Record the Movement
+   again instead.
+3. `409 already_reversed`: the Movement already has a Reversal.
+4. `409 insufficient_stock`: the Balance would become negative, because the goods
+   of the Receipt were already issued. Reverse enough of those Issues or record a
+   new Receipt first.
 
 ## Configuration
 
@@ -268,7 +302,8 @@ src/auth/          sign-in, sessions, the global auth guard
 src/cli/           CLI scripts (admin:create)
 src/common/        error shape, request validation, id parsing, pagination
 src/health/        GET /health
-src/movements/     Receipts, Issues and the history of a Product (/products/:id/...)
+src/movements/     Receipts, Issues, Reversals and the history of a Product
+                   (/products/:id/..., /movements/:id/reversal)
 src/prisma/        PrismaService and PrismaModule
 src/products/      Products and their Balances (/products)
 src/staff/         Admin-only Account management (/staff)

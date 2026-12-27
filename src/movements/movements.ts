@@ -1,4 +1,5 @@
 import { DomainError } from '../common/domain-error.js';
+import { parseId } from '../common/id.js';
 import { itemsBefore, type PageRequest } from '../common/pagination.js';
 import { validationFailed } from '../common/validation.js';
 import {
@@ -59,29 +60,108 @@ async function recordMovement(
   return prisma.$transaction(async (tx) => {
     const product = await getProduct(tx, input.productId);
     const quantity = toThousandths(input.quantity, product.unit);
-    const change = kind === MovementKind.issue ? -quantity : quantity;
-    // The check and the change are one conditional update, so that concurrent
-    // requests cannot pass the check together. A Receipt always passes it.
-    const [updated] = await tx.product.updateManyAndReturn({
-      where: { id: product.id, balanceThousandths: { gte: -change } },
-      data: { balanceThousandths: { increment: change } },
-      select: { balanceThousandths: true },
-    });
-    if (!updated) {
-      throw insufficientStock();
-    }
-    return tx.movement.create({
-      data: {
-        productId: product.id,
-        kind,
-        changeThousandths: change,
-        balanceAfterThousandths: updated.balanceThousandths,
-        authorId: input.authorId,
-        note,
-      },
-      include: WITH_LINKS,
+    return addMovement(tx, {
+      productId: product.id,
+      kind,
+      changeThousandths: kind === MovementKind.issue ? -quantity : quantity,
+      authorId: input.authorId,
+      note,
     });
   });
+}
+
+export interface NewReversal {
+  // The mistaken Movement.
+  movementId: number;
+  authorId: number;
+  // The same rules as for the other Movements.
+  note: string | null;
+}
+
+// Records a Reversal: moves the full quantity of a Receipt or an Issue the
+// opposite way. Throws, in this order: `404 not_found` for an unknown
+// Movement, `409 not_reversible` for a Reversal, `409 already_reversed` for a
+// Movement that has a Reversal, and `409 insufficient_stock` when the Balance
+// would become negative.
+export async function recordReversal(
+  prisma: PrismaClient,
+  input: NewReversal,
+): Promise<RecordedMovement> {
+  const note = validNote(input.note);
+  // Transactions of this process run one after another, so a concurrent
+  // Reversal of the same Movement is already visible here. The unique
+  // `reversalOfId` backs this up.
+  return prisma.$transaction(async (tx) => {
+    const mistake = await tx.movement.findUnique({
+      where: { id: input.movementId },
+      include: WITH_LINKS,
+    });
+    if (!mistake) {
+      throw movementNotFound();
+    }
+    if (mistake.kind === MovementKind.reversal) {
+      throw new DomainError(
+        409,
+        'not_reversible',
+        'A Reversal cannot be reversed. Record the Movement again instead.',
+      );
+    }
+    if (mistake.reversedBy) {
+      throw new DomainError(
+        409,
+        'already_reversed',
+        'The Movement is already reversed.',
+      );
+    }
+    return addMovement(tx, {
+      productId: mistake.productId,
+      kind: MovementKind.reversal,
+      changeThousandths: -mistake.changeThousandths,
+      authorId: input.authorId,
+      note,
+      reversalOfId: mistake.id,
+    });
+  });
+}
+
+// Changes the Balance and adds the Movement; must run in a transaction.
+// Throws `409 insufficient_stock` when the Balance would become negative.
+async function addMovement(
+  tx: Prisma.TransactionClient,
+  movement: Omit<
+    Prisma.MovementUncheckedCreateInput,
+    'balanceAfterThousandths' | 'changeThousandths'
+  > & { changeThousandths: bigint },
+): Promise<RecordedMovement> {
+  const change = movement.changeThousandths;
+  // The check and the change are one conditional update, so that concurrent
+  // requests cannot pass the check together. A change into stock always passes.
+  const [updated] = await tx.product.updateManyAndReturn({
+    where: { id: movement.productId, balanceThousandths: { gte: -change } },
+    data: { balanceThousandths: { increment: change } },
+    select: { balanceThousandths: true },
+  });
+  if (!updated) {
+    throw insufficientStock();
+  }
+  return tx.movement.create({
+    data: { ...movement, balanceAfterThousandths: updated.balanceThousandths },
+    include: WITH_LINKS,
+  });
+}
+
+// Reads a Movement id from a path parameter, or throws `404 not_found` when
+// the parameter cannot be an id.
+export function parseMovementId(param: string): number {
+  const id = parseId(param);
+  if (id === undefined) {
+    throw movementNotFound();
+  }
+  return id;
+}
+
+function movementNotFound(): DomainError {
+  return new DomainError(404, 'not_found', 'No Movement has this id.');
 }
 
 function insufficientStock(): DomainError {

@@ -423,6 +423,260 @@ describe('Quantity and note of an Issue (e2e)', () => {
   });
 });
 
+interface Recorded {
+  id: number;
+}
+
+const postReversal = (
+  movementId: unknown,
+  body?: unknown,
+  token = storekeeper.token,
+) =>
+  request(app.getHttpServer())
+    .post(`/movements/${String(movementId)}/reversal`)
+    .set('Authorization', `Bearer ${token}`)
+    .send(body as object);
+
+describe('POST /movements/:id/reversal (e2e)', () => {
+  it.each([
+    ['a Storekeeper', () => storekeeper, () => admin],
+    ['an Admin', () => admin, () => storekeeper],
+  ])(
+    'lets %s reverse a Receipt of another Staff member without a body',
+    async (_role, staff, other) => {
+      const { id: productId } = await createProduct();
+      await postReceipt(productId, { quantity: 5 }).expect(201);
+      const mistake = await postReceipt(
+        productId,
+        { quantity: 100, note: 'mistake' },
+        other().token,
+      ).expect(201);
+      const mistakeId = (mistake.body as Recorded).id;
+
+      const res = await postReversal(
+        mistakeId,
+        undefined,
+        staff().token,
+      ).expect(201);
+
+      expect(res.body).toEqual({
+        id: expect.any(Number),
+        productId,
+        kind: 'reversal',
+        direction: 'out',
+        quantity: 100,
+        balanceAfter: 5,
+        author: { id: staff().id, displayName: staff().displayName },
+        note: null,
+        reversalOf: mistakeId,
+        reversedBy: null,
+        createdAt: expect.any(String),
+      });
+      const age = Date.now() - Date.parse(res.body.createdAt as string);
+      expect(Math.abs(age)).toBeLessThan(60_000);
+      expect(await balanceOf(productId)).toBe(5);
+      const history = await historyOf(productId).expect(200);
+      expect(history.body.total).toBe(3);
+      expect(history.body.items.slice(0, 2)).toEqual([
+        res.body,
+        { ...mistake.body, reversedBy: res.body.id },
+      ]);
+    },
+  );
+
+  it('reverses an Issue and raises the Balance exactly', async () => {
+    const { id: productId } = await createStockedProduct(0.3, 'kg');
+    const issue = await postIssue(productId, { quantity: 0.1 }).expect(201);
+    const issueId = (issue.body as Recorded).id;
+
+    const res = await postReversal(issueId, {}).expect(201);
+
+    expect(res.body).toMatchObject({
+      kind: 'reversal',
+      direction: 'in',
+      quantity: 0.1,
+      balanceAfter: 0.3,
+      reversalOf: issueId,
+    });
+    expect(await balanceOf(productId)).toBe(0.3);
+    const history = await historyOf(productId).expect(200);
+    expect(history.body.items[1]).toEqual({
+      ...issue.body,
+      reversedBy: res.body.id,
+    });
+  });
+});
+
+describe('Note of a Reversal (e2e)', () => {
+  it.each([
+    ['a null note as null', null, null],
+    ['a blank note as null', '   ', null],
+    ['a note without spaces around it', '  typo ', 'typo'],
+    ['a note of 500 characters', 'x'.repeat(500), 'x'.repeat(500)],
+  ])('returns %s', async (_case, note, expected) => {
+    const { receipt } = await createStockedProduct(10);
+
+    const res = await postReversal(receipt.id, { note }).expect(201);
+
+    expect(res.body.note).toBe(expected);
+  });
+
+  it.each([
+    ['a note that is not text', { note: 5 }],
+    ['a note of 501 characters', { note: 'x'.repeat(501) }],
+    ['a body that is not an object', [1]],
+  ])(
+    'returns 400 validation_failed for %s and records nothing',
+    async (_case, body) => {
+      const { id, receipt } = await createStockedProduct(10);
+
+      const res = await postReversal(receipt.id, body).expect(400);
+
+      expect(res.body).toEqual(errorBody(400, 'validation_failed'));
+      await expectOnlyReceipt(id, receipt);
+    },
+  );
+
+  it('returns 400 validation_failed for a body that is not sent as JSON and records nothing', async () => {
+    const { id, receipt } = await createStockedProduct(10);
+
+    const res = await postReversal(receipt.id)
+      .type('text/plain')
+      .send('{"note":"typo"}')
+      .expect(400);
+
+    expect(res.body).toEqual(errorBody(400, 'validation_failed'));
+    await expectOnlyReceipt(id, receipt);
+  });
+
+  it('accepts an empty body with a Content-Length of 0', async () => {
+    const { receipt } = await createStockedProduct(10);
+
+    const res = await postReversal(receipt.id)
+      .set('Content-Length', '0')
+      .expect(201);
+
+    expect(res.body.note).toBeNull();
+  });
+});
+
+describe('Refused Reversal (e2e)', () => {
+  // Runs the request and checks that it changes neither the Balance nor the
+  // history of the Product.
+  const expectRefused = async (
+    productId: number,
+    movementId: number,
+    code: string,
+  ) => {
+    const balance = await balanceOf(productId);
+    const history = await historyOf(productId).expect(200);
+
+    const res = await postReversal(movementId).expect(409);
+
+    expect(res.body).toEqual(errorBody(409, code));
+    expect(await balanceOf(productId)).toBe(balance);
+    const after = await historyOf(productId).expect(200);
+    expect(after.body).toEqual(history.body);
+  };
+
+  it('returns 409 insufficient_stock when the Balance would become negative', async () => {
+    const { id, receipt } = await createStockedProduct(10);
+    await postIssue(id, { quantity: 1 }).expect(201);
+
+    await expectRefused(id, receipt.id, 'insufficient_stock');
+  });
+
+  it('returns 409 already_reversed for a second Reversal', async () => {
+    const { id, receipt } = await createStockedProduct(10);
+    await postReceipt(id, { quantity: 10 }).expect(201);
+    await postReversal(receipt.id).expect(201);
+
+    await expectRefused(id, receipt.id, 'already_reversed');
+  });
+
+  it('returns already_reversed before insufficient_stock', async () => {
+    const { id, receipt } = await createStockedProduct(10);
+    await postReversal(receipt.id).expect(201);
+    expect(await balanceOf(id)).toBe(0);
+
+    await expectRefused(id, receipt.id, 'already_reversed');
+  });
+
+  it('returns 409 not_reversible for a Reversal', async () => {
+    const { id } = await createStockedProduct(10);
+    const issue = await postIssue(id, { quantity: 4 }).expect(201);
+    const reversal = await postReversal((issue.body as Recorded).id).expect(
+      201,
+    );
+
+    await expectRefused(id, (reversal.body as Recorded).id, 'not_reversible');
+  });
+
+  it('returns not_reversible before insufficient_stock', async () => {
+    const { id } = await createStockedProduct(10);
+    const issue = await postIssue(id, { quantity: 10 }).expect(201);
+    const reversal = await postReversal((issue.body as Recorded).id).expect(
+      201,
+    );
+    await postIssue(id, { quantity: 10 }).expect(201);
+    expect(await balanceOf(id)).toBe(0);
+
+    await expectRefused(id, (reversal.body as Recorded).id, 'not_reversible');
+  });
+
+  it.each([
+    ['is enough for both', 10, 10],
+    ['is enough for one', 0, 0],
+  ])(
+    'records only one of two parallel Reversals when the Balance %s',
+    async (_case, extra, balanceAfter) => {
+      const { id, receipt } = await createStockedProduct(10);
+      if (extra > 0) {
+        await postReceipt(id, { quantity: extra }).expect(201);
+      }
+
+      const results = await Promise.all([
+        postReversal(receipt.id),
+        postReversal(receipt.id),
+      ]);
+
+      const recorded = results.filter((res) => res.status === 201);
+      const refused = results.find((res) => res.status !== 201);
+      expect(recorded).toHaveLength(1);
+      expect(refused?.body).toEqual(errorBody(409, 'already_reversed'));
+      expect(await balanceOf(id)).toBe(balanceAfter);
+      const history = await historyOf(id).expect(200);
+      expect(
+        (history.body as { items: { kind: string }[] }).items.filter(
+          (item) => item.kind === 'reversal',
+        ),
+      ).toHaveLength(1);
+    },
+  );
+});
+
+describe('Unknown Movement and access to Reversals (e2e)', () => {
+  it.each(['999999999', '99999999999', 'abc', '1.5', '0', '-1', '01'])(
+    'returns 404 not_found for the id %s',
+    async (id) => {
+      const res = await postReversal(id).expect(404);
+
+      expect(res.body).toEqual(errorBody(404, 'not_found'));
+    },
+  );
+
+  it('returns 401 invalid_token without a token and records nothing', async () => {
+    const { id, receipt } = await createStockedProduct(10);
+
+    const res = await request(app.getHttpServer())
+      .post(`/movements/${receipt.id}/reversal`)
+      .expect(401);
+
+    expect(res.body).toEqual(errorBody(401, 'invalid_token'));
+    await expectOnlyReceipt(id, receipt);
+  });
+});
+
 describe('GET /products/:id/movements (e2e)', () => {
   it.each([
     ['a Storekeeper', () => storekeeper],

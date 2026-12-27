@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { CurrentAuth } from '../auth/current-auth.decorator.js';
 import type { Authenticated } from '../auth/sessions.service.js';
 import { readPageRequest, type Page } from '../common/pagination.js';
@@ -12,17 +13,19 @@ import { parseProductId } from '../products/products.js';
 import { toMovementView, type MovementView } from './movement-view.js';
 import {
   listMovements,
+  parseMovementId,
   recordIssue,
   recordReceipt,
+  recordReversal,
   type NewMovement,
 } from './movements.js';
 
-// Movements of one Product. Every route is open to any signed-in Staff member.
-@Controller('products/:id')
+// Every route is open to any signed-in Staff member.
+@Controller()
 export class MovementsController {
   constructor(private readonly prisma: PrismaService) {}
 
-  @Post('receipts')
+  @Post('products/:id/receipts')
   async recordReceipt(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -32,7 +35,7 @@ export class MovementsController {
     return toMovementView(await recordReceipt(this.prisma, input));
   }
 
-  @Post('issues')
+  @Post('products/:id/issues')
   async recordIssue(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -42,7 +45,22 @@ export class MovementsController {
     return toMovementView(await recordIssue(this.prisma, input));
   }
 
-  @Get('movements')
+  @Post('movements/:id/reversal')
+  async recordReversal(
+    @Param('id') id: string,
+    @Req() request: Request,
+    @Body() body: unknown,
+    @CurrentAuth() { account }: Authenticated,
+  ): Promise<MovementView> {
+    const reversal = await recordReversal(this.prisma, {
+      movementId: parseMovementId(id),
+      authorId: account.id,
+      note: hasBody(request) ? readNote(body) : null,
+    });
+    return toMovementView(reversal);
+  }
+
+  @Get('products/:id/movements')
   async list(
     @Param('id') id: string,
     @Query() query: Record<string, unknown>,
@@ -71,6 +89,15 @@ function readNewMovement(
     quantity,
     note: readNote(body),
   };
+}
+
+// Tells whether the client sent a body. A body that is not sent as JSON is
+// parsed to undefined, the same as no body, but its note must not be lost.
+function hasBody({ headers }: Request): boolean {
+  return (
+    headers['transfer-encoding'] !== undefined ||
+    Number(headers['content-length'] ?? 0) > 0
+  );
 }
 
 // Reads the optional note: text, or null when it is absent or null.
