@@ -42,13 +42,61 @@ export async function createProduct(
       },
     });
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2002'
-    ) {
-      throw skuTaken();
-    }
-    throw error;
+    throw isSkuConflict(error) ? skuTaken() : error;
+  }
+}
+
+// Changes the given fields of a Product, with the same rules as
+// `createProduct`. Throws, in this order: `404 not_found` for an unknown id,
+// `409 unit_locked` for another Unit when the Product has any Movement, and
+// `409 sku_taken`. A refused change changes nothing.
+export async function changeProduct(
+  prisma: PrismaClient,
+  id: number,
+  change: Partial<NewProduct>,
+): Promise<Product> {
+  const name = change.name === undefined ? undefined : validName(change.name);
+  const sku = change.sku === undefined ? undefined : validSku(change.sku);
+  try {
+    // Transactions of this process run one after another, so no Movement can be
+    // recorded between the check of the Unit and the change.
+    return await prisma.$transaction(async (tx) => {
+      const product = await getProduct(tx, id);
+      if (change.unit !== undefined && change.unit !== product.unit) {
+        await requireNoMovements(tx, id);
+      }
+      return tx.product.update({
+        where: { id },
+        data: {
+          name,
+          nameLower: name?.toLowerCase(),
+          sku,
+          skuLower: sku?.toLowerCase(),
+          unit: change.unit,
+        },
+      });
+    });
+  } catch (error) {
+    throw isSkuConflict(error) ? skuTaken() : error;
+  }
+}
+
+// Throws `409 unit_locked` when the Product has any Movement: another Unit
+// would change the meaning of the recorded quantities.
+async function requireNoMovements(
+  tx: Prisma.TransactionClient,
+  productId: number,
+): Promise<void> {
+  const movement = await tx.movement.findFirst({
+    where: { productId },
+    select: { id: true },
+  });
+  if (movement) {
+    throw new DomainError(
+      409,
+      'unit_locked',
+      'The Unit of a Product with Movements cannot be changed.',
+    );
   }
 }
 
@@ -72,6 +120,14 @@ function validSku(input: string): string {
     );
   }
   return sku;
+}
+
+// The SKU is the only unique field of a Product that a request can set.
+function isSkuConflict(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  );
 }
 
 function skuTaken(): DomainError {

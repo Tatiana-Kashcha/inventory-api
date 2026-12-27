@@ -1,9 +1,23 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import type { DomainError } from '../common/domain-error.js';
 import { readPageRequest, type Page } from '../common/pagination.js';
-import { requireStringFields, validationFailed } from '../common/validation.js';
+import {
+  optionalStringFields,
+  requireStringFields,
+  validationFailed,
+} from '../common/validation.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { toProductView, type ProductView } from './product-view.js';
 import {
+  changeProduct,
   createProduct,
   getProduct,
   isUnit,
@@ -24,9 +38,7 @@ export class ProductsController {
       'unit',
     ]);
     if (!isUnit(unit)) {
-      throw validationFailed(
-        'The unit must be "pcs", "pack", "kg", "m" or "l".',
-      );
+      throw unknownUnit();
     }
     const product = await createProduct(this.prisma, { name, sku, unit });
     return toProductView(product);
@@ -53,4 +65,32 @@ export class ProductsController {
   async get(@Param('id') id: string): Promise<ProductView> {
     return toProductView(await getProduct(this.prisma, parseProductId(id)));
   }
+
+  @Patch(':id')
+  async change(
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<ProductView> {
+    const { name, sku, unit } = optionalStringFields(body, [
+      'name',
+      'sku',
+      'unit',
+    ]);
+    if (name === undefined && sku === undefined && unit === undefined) {
+      throw validationFailed('Give at least one of "name", "sku" and "unit".');
+    }
+    if (unit !== undefined && !isUnit(unit)) {
+      throw unknownUnit();
+    }
+    const product = await changeProduct(this.prisma, parseProductId(id), {
+      name,
+      sku,
+      unit,
+    });
+    return toProductView(product);
+  }
+}
+
+function unknownUnit(): DomainError {
+  return validationFailed('The unit must be "pcs", "pack", "kg", "m" or "l".');
 }

@@ -94,9 +94,9 @@ Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
 `invalid_login`, `login_taken`, `not_found`, `last_admin`,
 `password_invalid`, `current_password_incorrect`, `invalid_sku`,
-`sku_taken`, `invalid_quantity`, `insufficient_stock`, `not_reversible`,
-`already_reversed`. A `password_invalid` error also has `"violations"`, the list
-of broken password rules.
+`sku_taken`, `unit_locked`, `invalid_quantity`, `insufficient_stock`,
+`not_reversible`, `already_reversed`. A `password_invalid` error also has
+`"violations"`, the list of broken password rules.
 
 ## Accounts
 
@@ -143,11 +143,12 @@ unknown id.
 
 Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
 
-| Endpoint            | Access    | Request                                        | Result                 |
-| ------------------- | --------- | ---------------------------------------------- | ---------------------- |
-| `POST /products`    | signed in | `name`, `sku`, `unit`                          | `201` product          |
-| `GET /products`     | signed in | query: `search`, `page`, `limit`, all optional | `200` page of products |
-| `GET /products/:id` | signed in | —                                              | `200` product          |
+| Endpoint              | Access    | Request                                        | Result                 |
+| --------------------- | --------- | ---------------------------------------------- | ---------------------- |
+| `POST /products`      | signed in | `name`, `sku`, `unit`                          | `201` product          |
+| `GET /products`       | signed in | query: `search`, `page`, `limit`, all optional | `200` page of products |
+| `GET /products/:id`   | signed in | —                                              | `200` product          |
+| `PATCH /products/:id` | signed in | at least one of `name`, `sku` and `unit`       | `200` product          |
 
 A product in a response has `id`, `name`, `sku`, `unit`, `balance` and
 `createdAt`. The `balance` of a new Product is `0`; only Movements change it.
@@ -162,7 +163,19 @@ A product in a response has `id`, `name`, `sku`, `unit`, `balance` and
 
 Spaces around the name and the SKU are removed. A bad name, an unknown unit,
 or a missing or wrongly typed field returns `400 validation_failed`.
-`GET /products/:id` answers `404 not_found` for an unknown id.
+`GET /products/:id` and `PATCH /products/:id` answer `404 not_found` for an
+unknown id.
+
+`PATCH /products/:id` changes a Product with the same rules as
+`POST /products`. Fields that are not sent stay the same. The Balance and the
+history stay with the Product, and its old SKU is free for another Product.
+
+The Unit can change only while the Product has no Movements. After any Movement,
+a reversed one included, another Unit returns `409 unit_locked`, so that past
+quantities keep their meaning. Sending the current Unit again succeeds.
+
+A refused change changes nothing, also when other fields in the request are
+valid. When both `409` errors apply, `unit_locked` is returned.
 
 `GET /products` returns `{ items, total, page, limit }`. The Products are
 ordered by SKU without regard to letter case; Products with a Balance of 0 are
