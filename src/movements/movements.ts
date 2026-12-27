@@ -1,3 +1,4 @@
+import { DomainError } from '../common/domain-error.js';
 import { itemsBefore, type PageRequest } from '../common/pagination.js';
 import { validationFailed } from '../common/validation.js';
 import {
@@ -31,31 +32,64 @@ export interface NewMovement {
 // Records a Receipt: the Balance of the Product grows by the quantity.
 // Throws `404 not_found` for an unknown Product and `400 invalid_quantity`
 // for a quantity that its Unit does not allow.
-export async function recordReceipt(
+export function recordReceipt(
   prisma: PrismaClient,
+  input: NewMovement,
+): Promise<RecordedMovement> {
+  return recordMovement(prisma, MovementKind.receipt, input);
+}
+
+// Records an Issue: the Balance of the Product drops by the quantity.
+// Throws the same errors as `recordReceipt`, and `409 insufficient_stock` for
+// a quantity above the Balance.
+export function recordIssue(
+  prisma: PrismaClient,
+  input: NewMovement,
+): Promise<RecordedMovement> {
+  return recordMovement(prisma, MovementKind.issue, input);
+}
+
+async function recordMovement(
+  prisma: PrismaClient,
+  kind: typeof MovementKind.receipt | typeof MovementKind.issue,
   input: NewMovement,
 ): Promise<RecordedMovement> {
   const note = validNote(input.note);
   // One transaction: the Balance changes only together with a new Movement.
   return prisma.$transaction(async (tx) => {
     const product = await getProduct(tx, input.productId);
-    const change = toThousandths(input.quantity, product.unit);
-    const { balanceThousandths } = await tx.product.update({
-      where: { id: product.id },
+    const quantity = toThousandths(input.quantity, product.unit);
+    const change = kind === MovementKind.issue ? -quantity : quantity;
+    // The check and the change are one conditional update, so that concurrent
+    // requests cannot pass the check together. A Receipt always passes it.
+    const [updated] = await tx.product.updateManyAndReturn({
+      where: { id: product.id, balanceThousandths: { gte: -change } },
       data: { balanceThousandths: { increment: change } },
+      select: { balanceThousandths: true },
     });
+    if (!updated) {
+      throw insufficientStock();
+    }
     return tx.movement.create({
       data: {
         productId: product.id,
-        kind: MovementKind.receipt,
+        kind,
         changeThousandths: change,
-        balanceAfterThousandths: balanceThousandths,
+        balanceAfterThousandths: updated.balanceThousandths,
         authorId: input.authorId,
         note,
       },
       include: WITH_LINKS,
     });
   });
+}
+
+function insufficientStock(): DomainError {
+  return new DomainError(
+    409,
+    'insufficient_stock',
+    'The Balance of the Product is not enough.',
+  );
 }
 
 // Returns the note without spaces around it, null for a blank one, or throws

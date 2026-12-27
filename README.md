@@ -94,7 +94,7 @@ Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
 `invalid_login`, `login_taken`, `not_found`, `last_admin`,
 `password_invalid`, `current_password_incorrect`, `invalid_sku`,
-`sku_taken`, `invalid_quantity`. A `password_invalid`
+`sku_taken`, `invalid_quantity`, `insufficient_stock`. A `password_invalid`
 error also has `"violations"`, the list of broken password rules.
 
 ## Accounts
@@ -191,16 +191,22 @@ Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
 | Endpoint                      | Access    | Request                               | Result                  |
 | ----------------------------- | --------- | ------------------------------------- | ----------------------- |
 | `POST /products/:id/receipts` | signed in | `quantity`, optional `note`           | `201` movement          |
+| `POST /products/:id/issues`   | signed in | `quantity`, optional `note`           | `201` movement          |
 | `GET /products/:id/movements` | signed in | query: `page`, `limit`, both optional | `200` page of movements |
 
-A Receipt brings a Product into stock: its Balance grows by the quantity. A
-Movement is never changed or deleted (ADR-0005).
+A Receipt brings a Product into stock: its Balance grows by the quantity. An
+Issue takes a Product out of stock for any reason, a sale included: its Balance
+drops by the quantity. A Movement is never changed or deleted (ADR-0005).
+
+The Balance is never negative. An Issue of more than the Balance returns
+`409 insufficient_stock`; an Issue of the whole Balance leaves 0.
 
 A movement in a response has:
 
 - `id`, `productId` and `createdAt`;
-- `kind`: `receipt`;
-- `direction`: `in` for goods that came into stock;
+- `kind`: `receipt` or `issue`;
+- `direction`: `in` for goods that came into stock, `out` for goods that left
+  it;
 - `quantity`: always positive;
 - `balanceAfter`: the Balance right after the Movement;
 - `author`: `{ id, displayName }`, the Staff member who recorded it, with
@@ -218,13 +224,13 @@ The API sets the author and the time itself; the request cannot change them.
   is the same as no note.
 
 A missing `quantity`, one that is not a number, or a bad note returns
-`400 validation_failed`. A refused Receipt changes nothing.
+`400 validation_failed`. A refused Movement changes nothing.
 
 `GET /products/:id/movements` is the history of one Product, newest first. It
 returns `{ items, total, page, limit }` with the same `page` and `limit` rules
 as `GET /products`. A Product without Movements has an empty history.
 
-Both endpoints answer `404 not_found` for an unknown Product.
+All three endpoints answer `404 not_found` for an unknown Product.
 
 ## Configuration
 
@@ -262,7 +268,7 @@ src/auth/          sign-in, sessions, the global auth guard
 src/cli/           CLI scripts (admin:create)
 src/common/        error shape, request validation, id parsing, pagination
 src/health/        GET /health
-src/movements/     Receipts and the history of a Product (/products/:id/...)
+src/movements/     Receipts, Issues and the history of a Product (/products/:id/...)
 src/prisma/        PrismaService and PrismaModule
 src/products/      Products and their Balances (/products)
 src/staff/         Admin-only Account management (/staff)

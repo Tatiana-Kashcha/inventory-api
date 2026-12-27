@@ -52,15 +52,22 @@ const createProduct = async (unit = 'pcs') => {
   return res.body as { id: number; sku: string };
 };
 
-const postReceipt = (
+const postMovement = (
+  type: 'receipts' | 'issues',
   productId: unknown,
   body?: unknown,
   token = storekeeper.token,
 ) =>
   request(app.getHttpServer())
-    .post(`/products/${String(productId)}/receipts`)
+    .post(`/products/${String(productId)}/${type}`)
     .set('Authorization', `Bearer ${token}`)
     .send(body as object);
+
+const postReceipt = (productId: unknown, body?: unknown, token?: string) =>
+  postMovement('receipts', productId, body, token);
+
+const postIssue = (productId: unknown, body?: unknown, token?: string) =>
+  postMovement('issues', productId, body, token);
 
 const get = (path: string, token = storekeeper.token) =>
   request(app.getHttpServer())
@@ -127,6 +134,20 @@ const expectNothingRecorded = async (productId: number) => {
   expect(history.body).toMatchObject({ items: [], total: 0 });
 };
 
+const INVALID_QUANTITIES: [unit: string, quantity: number][] = [
+  ['pcs', 0],
+  ['kg', 0],
+  ['pcs', -1],
+  ['kg', -0.5],
+  ['pcs', 1_000_001],
+  ['kg', 1_000_000.001],
+  ['pcs', 0.5],
+  ['pack', 0.5],
+  ['kg', 1.2345],
+  ['m', 0.0001],
+  ['l', 1.0005],
+];
+
 describe('Quantity of a Receipt (e2e)', () => {
   it.each([
     ['kg', 1.005],
@@ -165,19 +186,7 @@ describe('Quantity of a Receipt (e2e)', () => {
     expect(history.body.items[0].balanceAfter).toBe(2_999_999.999);
   });
 
-  it.each([
-    ['pcs', 0],
-    ['kg', 0],
-    ['pcs', -1],
-    ['kg', -0.5],
-    ['pcs', 1_000_001],
-    ['kg', 1_000_000.001],
-    ['pcs', 0.5],
-    ['pack', 0.5],
-    ['kg', 1.2345],
-    ['m', 0.0001],
-    ['l', 1.0005],
-  ])(
+  it.each(INVALID_QUANTITIES)(
     'returns 400 invalid_quantity for %s and a quantity of %d and records nothing',
     async (unit, quantity) => {
       const { id } = await createProduct(unit);
@@ -190,16 +199,18 @@ describe('Quantity of a Receipt (e2e)', () => {
   );
 });
 
+const INVALID_BODIES: [name: string, body: unknown][] = [
+  ['a missing quantity', {}],
+  ['a null quantity', { quantity: null }],
+  ['a quantity given as text', { quantity: '10' }],
+  ['a note that is not text', { quantity: 1, note: 5 }],
+  ['a note of 501 characters', { quantity: 1, note: 'x'.repeat(501) }],
+  ['a body that is not an object', [1]],
+  ['no body', undefined],
+];
+
 describe('Body of a Receipt (e2e)', () => {
-  it.each([
-    ['a missing quantity', {}],
-    ['a null quantity', { quantity: null }],
-    ['a quantity given as text', { quantity: '10' }],
-    ['a note that is not text', { quantity: 1, note: 5 }],
-    ['a note of 501 characters', { quantity: 1, note: 'x'.repeat(501) }],
-    ['a body that is not an object', [1]],
-    ['no body', undefined],
-  ])(
+  it.each(INVALID_BODIES)(
     'returns 400 validation_failed for %s and records nothing',
     async (_case, body) => {
       const { id } = await createProduct();
@@ -247,6 +258,168 @@ describe('Body of a Receipt (e2e)', () => {
     expect(res.body.author.id).toBe(storekeeper.id);
     const age = Date.now() - Date.parse(res.body.createdAt as string);
     expect(Math.abs(age)).toBeLessThan(60_000);
+  });
+});
+
+interface RecordedReceipt {
+  id: number;
+  balanceAfter: number;
+}
+
+// A Product with one Receipt of the quantity.
+const createStockedProduct = async (quantity: number, unit?: string) => {
+  const product = await createProduct(unit);
+  const receipt = await postReceipt(product.id, { quantity }).expect(201);
+  return { ...product, receipt: receipt.body as RecordedReceipt };
+};
+
+describe('POST /products/:id/issues (e2e)', () => {
+  it.each([
+    ['a Storekeeper', () => storekeeper],
+    ['an Admin', () => admin],
+  ])('lets %s record an Issue', async (_role, staff) => {
+    const { id: productId } = await createStockedProduct(10);
+
+    const res = await postIssue(
+      productId,
+      { quantity: 4, note: 'sold' },
+      staff().token,
+    ).expect(201);
+
+    expect(res.body).toEqual({
+      id: expect.any(Number),
+      productId,
+      kind: 'issue',
+      direction: 'out',
+      quantity: 4,
+      balanceAfter: 6,
+      author: { id: staff().id, displayName: staff().displayName },
+      note: 'sold',
+      reversalOf: null,
+      reversedBy: null,
+      createdAt: expect.any(String),
+    });
+  });
+
+  it('shows the new Balance in the Product and in the list, and the Issue first in the history', async () => {
+    const { id, sku, receipt } = await createStockedProduct(10);
+    const issue = await postIssue(id, { quantity: 4 }).expect(201);
+
+    expect(await balanceOf(id)).toBe(6);
+    const list = await get(`/products?search=${sku}`).expect(200);
+    expect(list.body.items).toMatchObject([{ id, balance: 6 }]);
+    const history = await historyOf(id).expect(200);
+    expect(history.body).toMatchObject({
+      items: [issue.body, receipt],
+      total: 2,
+    });
+  });
+});
+
+const expectOnlyReceipt = async (
+  productId: number,
+  receipt: RecordedReceipt,
+) => {
+  expect(await balanceOf(productId)).toBe(receipt.balanceAfter);
+  const history = await historyOf(productId).expect(200);
+  expect(history.body).toMatchObject({ items: [receipt], total: 1 });
+};
+
+describe('Issue and the Balance (e2e)', () => {
+  it('issues the whole Balance and leaves 0', async () => {
+    const { id } = await createStockedProduct(0.3, 'kg');
+    await postIssue(id, { quantity: 0.1 }).expect(201);
+
+    const res = await postIssue(id, { quantity: 0.2 }).expect(201);
+
+    expect(res.body.balanceAfter).toBe(0);
+    expect(await balanceOf(id)).toBe(0);
+  });
+
+  it('returns 409 insufficient_stock for more than the Balance and records nothing', async () => {
+    const { id, receipt } = await createStockedProduct(10);
+
+    const res = await postIssue(id, { quantity: 11 }).expect(409);
+
+    expect(res.body).toEqual(errorBody(409, 'insufficient_stock'));
+    await expectOnlyReceipt(id, receipt);
+  });
+
+  it('returns 409 insufficient_stock for a Product without Movements', async () => {
+    const { id } = await createProduct();
+
+    const res = await postIssue(id, { quantity: 1 }).expect(409);
+
+    expect(res.body).toEqual(errorBody(409, 'insufficient_stock'));
+    await expectNothingRecorded(id);
+  });
+
+  it('records only one of two parallel Issues when the Balance is enough for one', async () => {
+    const { id } = await createStockedProduct(10);
+
+    const results = await Promise.all([
+      postIssue(id, { quantity: 6 }),
+      postIssue(id, { quantity: 6 }),
+    ]);
+
+    const recorded = results.find((res) => res.status === 201);
+    const refused = results.find((res) => res.status !== 201);
+    expect(recorded?.body.balanceAfter).toBe(4);
+    expect(refused?.body).toEqual(errorBody(409, 'insufficient_stock'));
+    expect(await balanceOf(id)).toBe(4);
+    const history = await historyOf(id).expect(200);
+    expect(history.body.total).toBe(2);
+  });
+});
+
+describe('Quantity and note of an Issue (e2e)', () => {
+  it.each([
+    ['kg', 1.005],
+    ['pcs', 1],
+  ])('accepts for %s a quantity of %d', async (unit, quantity) => {
+    const { id } = await createStockedProduct(10, unit);
+
+    const res = await postIssue(id, { quantity }).expect(201);
+
+    expect(res.body.quantity).toBe(quantity);
+  });
+
+  it.each(INVALID_QUANTITIES)(
+    'returns 400 invalid_quantity for %s and a quantity of %d and records nothing',
+    async (unit, quantity) => {
+      const { id, receipt } = await createStockedProduct(10, unit);
+
+      const res = await postIssue(id, { quantity }).expect(400);
+
+      expect(res.body).toEqual(errorBody(400, 'invalid_quantity'));
+      await expectOnlyReceipt(id, receipt);
+    },
+  );
+
+  it.each(INVALID_BODIES)(
+    'returns 400 validation_failed for %s and records nothing',
+    async (_case, body) => {
+      const { id, receipt } = await createStockedProduct(10);
+
+      const res = await postIssue(id, body).expect(400);
+
+      expect(res.body).toEqual(errorBody(400, 'validation_failed'));
+      await expectOnlyReceipt(id, receipt);
+    },
+  );
+
+  it.each([
+    ['an absent note as null', undefined, null],
+    ['a null note as null', null, null],
+    ['a blank note as null', '   ', null],
+    ['a note without spaces around it', '  sold ', 'sold'],
+    ['a note of 500 characters', 'x'.repeat(500), 'x'.repeat(500)],
+  ])('returns %s', async (_case, note, expected) => {
+    const { id } = await createStockedProduct(10);
+
+    const res = await postIssue(id, { quantity: 1, note }).expect(201);
+
+    expect(res.body.note).toBe(expected);
   });
 });
 
@@ -353,21 +526,27 @@ describe('GET /products/:id/movements (e2e)', () => {
 
 describe('Unknown Product and access to Movements (e2e)', () => {
   it.each(['999999999', '99999999999', 'abc', '1.5', '0', '-1', '01'])(
-    'returns 404 not_found from both endpoints for the id %s',
+    'returns 404 not_found from every endpoint for the id %s',
     async (id) => {
       const receipt = await postReceipt(id, { quantity: 1 }).expect(404);
+      const issue = await postIssue(id, { quantity: 1 }).expect(404);
       const history = await historyOf(id).expect(404);
 
       expect(receipt.body).toEqual(errorBody(404, 'not_found'));
+      expect(issue.body).toEqual(errorBody(404, 'not_found'));
       expect(history.body).toEqual(errorBody(404, 'not_found'));
     },
   );
 
-  it('returns 401 invalid_token from both endpoints without a token', async () => {
+  it('returns 401 invalid_token from every endpoint without a token', async () => {
     const { id } = await createProduct();
 
     const receipt = await request(app.getHttpServer())
       .post(`/products/${id}/receipts`)
+      .send({ quantity: 1 })
+      .expect(401);
+    const issue = await request(app.getHttpServer())
+      .post(`/products/${id}/issues`)
       .send({ quantity: 1 })
       .expect(401);
     const history = await request(app.getHttpServer())
@@ -375,6 +554,7 @@ describe('Unknown Product and access to Movements (e2e)', () => {
       .expect(401);
 
     expect(receipt.body).toEqual(errorBody(401, 'invalid_token'));
+    expect(issue.body).toEqual(errorBody(401, 'invalid_token'));
     expect(history.body).toEqual(errorBody(401, 'invalid_token'));
     await expectNothingRecorded(id);
   });

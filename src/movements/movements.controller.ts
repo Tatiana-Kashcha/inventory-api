@@ -10,7 +10,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { parseProductId } from '../products/products.js';
 import { toMovementView, type MovementView } from './movement-view.js';
-import { listMovements, recordReceipt } from './movements.js';
+import {
+  listMovements,
+  recordIssue,
+  recordReceipt,
+  type NewMovement,
+} from './movements.js';
 
 // Movements of one Product. Every route is open to any signed-in Staff member.
 @Controller('products/:id')
@@ -23,14 +28,18 @@ export class MovementsController {
     @Body() body: unknown,
     @CurrentAuth() { account }: Authenticated,
   ): Promise<MovementView> {
-    const quantity = requireNumberField(body, 'quantity');
-    const movement = await recordReceipt(this.prisma, {
-      productId: parseProductId(id),
-      authorId: account.id,
-      quantity,
-      note: readNote(body),
-    });
-    return toMovementView(movement);
+    const input = readNewMovement(id, body, account.id);
+    return toMovementView(await recordReceipt(this.prisma, input));
+  }
+
+  @Post('issues')
+  async recordIssue(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @CurrentAuth() { account }: Authenticated,
+  ): Promise<MovementView> {
+    const input = readNewMovement(id, body, account.id);
+    return toMovementView(await recordIssue(this.prisma, input));
   }
 
   @Get('movements')
@@ -46,6 +55,22 @@ export class MovementsController {
     );
     return { items: movements.map(toMovementView), total, ...pageRequest };
   }
+}
+
+// Reads a Receipt or an Issue from a request. The author is the signed-in
+// Account, never a field of the body.
+function readNewMovement(
+  id: string,
+  body: unknown,
+  authorId: number,
+): NewMovement {
+  const quantity = requireNumberField(body, 'quantity');
+  return {
+    productId: parseProductId(id),
+    authorId,
+    quantity,
+    note: readNote(body),
+  };
 }
 
 // Reads the optional note: text, or null when it is absent or null.
