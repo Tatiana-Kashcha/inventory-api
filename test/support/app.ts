@@ -48,3 +48,9 @@ export async function signIn(
     .expect(200);
   return (res.body as { token: string }).token;
 }
+
+// Every test uses its own SKUs: all e2e files share one database.
+export function uniqueSku(prefix = 'SKU'): string {
+  counter += 1;
+  return `${prefix}-${process.pid}-${Date.now().toString(36)}-${counter}`;
+}

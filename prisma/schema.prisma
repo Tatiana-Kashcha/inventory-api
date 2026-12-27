@@ -50,3 +50,27 @@ model SessionToken {
 
   @@index([sessionId])
 }
+
+enum Unit {
+  pcs
+  pack
+  kg
+  m
+  l
+}
+
+// A kind of goods the shop keeps in stock, counted in exactly one Unit.
+model Product {
+  id                 Int      @id @default(autoincrement())
+  name               String
+  // Lowercase copy for search: SQLite changes the case of ASCII letters only.
+  nameLower          String
+  // As entered, without spaces around it.
+  sku                String
+  // Lowercase copy for uniqueness, search and order.
+  skuLower           String   @unique
+  unit               Unit
+  // In thousandths of the Unit. BigInt: can exceed a 32-bit integer.
+  balanceThousandths BigInt   @default(0)
+  createdAt          DateTime @default(now())
+}

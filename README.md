@@ -93,7 +93,8 @@ Errors have the shape `{ "statusCode": 401, "code": "invalid_token", "message": 
 Clients rely on `code`: `invalid_credentials`, `invalid_token`,
 `session_expired`, `forbidden`, `validation_failed`,
 `invalid_login`, `login_taken`, `not_found`, `last_admin`,
-`password_invalid`, `current_password_incorrect`. A `password_invalid`
+`password_invalid`, `current_password_incorrect`, `invalid_sku`,
+`sku_taken`. A `password_invalid`
 error also has `"violations"`, the list of broken password rules.
 
 ## Accounts
@@ -137,6 +138,30 @@ An Admin who sets their own password or deactivates themselves through these
 endpoints is signed out too. All three endpoints answer `404 not_found` for an
 unknown id.
 
+## Products
+
+Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
+
+| Endpoint            | Access    | Request               | Result        |
+| ------------------- | --------- | --------------------- | ------------- |
+| `POST /products`    | signed in | `name`, `sku`, `unit` | `201` product |
+| `GET /products/:id` | signed in | —                     | `200` product |
+
+A product in a response has `id`, `name`, `sku`, `unit`, `balance` and
+`createdAt`. The `balance` of a new Product is `0`.
+
+- **Name**: 1–200 characters. Two Products can have the same name.
+- **SKU**: 1–64 characters: `A–Z`, `a–z`, `0–9`, `.`, `-`, `_`, `/`. Any other
+  character, for example a Cyrillic letter, returns `400 invalid_sku`. The SKU
+  is unique in any letter case (`409 sku_taken`) and is shown as it was
+  entered.
+- **Unit**: `pcs` (pieces), `pack` (packs), `kg` (kilograms), `m` (metres) or
+  `l` (litres).
+
+Spaces around the name and the SKU are removed. A bad name, an unknown unit,
+or a missing or wrongly typed field returns `400 validation_failed`.
+`GET /products/:id` answers `404 not_found` for an unknown id.
+
 ## Configuration
 
 | Variable           | Default                    | Meaning                                      |
@@ -171,9 +196,10 @@ prisma.config.ts   Prisma CLI config (database URL, migrations path)
 src/accounts/      Account rules, password policy and hashing, Admin bootstrap
 src/auth/          sign-in, sessions, the global auth guard
 src/cli/           CLI scripts (admin:create)
-src/common/        error shape and request validation
+src/common/        error shape, request validation, id parsing
 src/health/        GET /health
 src/prisma/        PrismaService and PrismaModule
+src/products/      Products and their Balances (/products)
 src/staff/         Admin-only Account management (/staff)
 src/generated/     generated Prisma client (not committed)
 test/              e2e tests and their setup

@@ -5,6 +5,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { DomainErrorFilter } from './common/domain-error.filter.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { ProductsModule } from './products/products.module.js';
 import { StaffModule } from './staff/staff.module.js';
 
 @Module({
@@ -14,6 +15,7 @@ import { StaffModule } from './staff/staff.module.js';
     HealthModule,
     AuthModule,
     StaffModule,
+    ProductsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: DomainErrorFilter }],
 })
