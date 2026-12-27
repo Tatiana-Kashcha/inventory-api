@@ -31,14 +31,16 @@ export async function createAccount(
   requireValidPassword(input.password);
   const passwordHash = await hashPassword(input.password);
   try {
-    return await prisma.account.create({
-      data: {
-        login,
-        displayName: input.displayName,
-        passwordHash,
-        role: input.role,
-      },
-    });
+    return await prisma.$transaction((tx) =>
+      tx.account.create({
+        data: {
+          login,
+          displayName: input.displayName,
+          passwordHash,
+          role: input.role,
+        },
+      }),
+    );
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&

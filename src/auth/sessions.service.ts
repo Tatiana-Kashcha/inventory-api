@@ -135,7 +135,9 @@ export class SessionsService implements OnModuleInit {
 
   // Ends the Account's session: every token of every device stops working.
   async endSession(accountId: number): Promise<void> {
-    await this.prisma.session.deleteMany({ where: { accountId } });
+    await this.prisma.$transaction((tx) =>
+      tx.session.deleteMany({ where: { accountId } }),
+    );
   }
 
   // The Account when it is active and the password matches; otherwise

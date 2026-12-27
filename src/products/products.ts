@@ -32,15 +32,17 @@ export async function createProduct(
   const name = validName(input.name);
   const sku = validSku(input.sku);
   try {
-    return await prisma.product.create({
-      data: {
-        name,
-        nameLower: name.toLowerCase(),
-        sku,
-        skuLower: sku.toLowerCase(),
-        unit: input.unit,
-      },
-    });
+    return await prisma.$transaction((tx) =>
+      tx.product.create({
+        data: {
+          name,
+          nameLower: name.toLowerCase(),
+          sku,
+          skuLower: sku.toLowerCase(),
+          unit: input.unit,
+        },
+      }),
+    );
   } catch (error) {
     throw isSkuConflict(error) ? skuTaken() : error;
   }
