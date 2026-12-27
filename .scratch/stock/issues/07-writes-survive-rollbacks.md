@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 (Change a Product): both change `src/products/products.ts`.
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Problem
 
@@ -22,15 +22,15 @@ Reproduced for all three writes by calling the functions directly while another 
 
 ## Acceptance criteria
 
-- [ ] The three writes run in `$transaction`, so that they wait for the open transaction of another request.
-- [ ] No other write in `src/` runs outside a transaction.
-- [ ] A Product created while another transaction is open and then rolls back is still found by `GET /products/:id`.
-- [ ] An Account created in the same way can sign in.
-- [ ] After a sign-out in the same way, the old token returns `401 invalid_token`.
-- [ ] Tests cover the three cases above, and each is seen to fail without the fix. They start the write by calling the function directly, with the real database: an agreed exception to "one seam, the HTTP API", because HTTP requests cannot force the overlap.
-- [ ] Responses and error codes stay the same, `409 sku_taken` and `409 login_taken` included.
-- [ ] A comment at `PrismaService` states the rule: every write runs in a transaction, and why.
-- [ ] `npm run lint`, `npm test` and `npm run test:e2e` pass.
+- [x] The three writes run in `$transaction`, so that they wait for the open transaction of another request.
+- [x] No other write in `src/` runs outside a transaction.
+- [x] A Product created while another transaction is open and then rolls back is still found by `GET /products/:id`.
+- [x] An Account created in the same way can sign in.
+- [x] After a sign-out in the same way, the old token returns `401 invalid_token`.
+- [x] Tests cover the three cases above, and each is seen to fail without the fix. They start the write by calling the function directly, with the real database: an agreed exception to "one seam, the HTTP API", because HTTP requests cannot force the overlap.
+- [x] Responses and error codes stay the same, `409 sku_taken` and `409 login_taken` included.
+- [x] A comment at `PrismaService` states the rule: every write runs in a transaction, and why.
+- [x] `npm run lint`, `npm test` and `npm run test:e2e` pass.
 
 ## Out of scope
 
