@@ -1,4 +1,5 @@
 import { DomainError } from '../common/domain-error.js';
+import { itemsBefore, type PageRequest } from '../common/pagination.js';
 import { validationFailed } from '../common/validation.js';
 import {
   Prisma,
@@ -86,6 +87,35 @@ export async function getProduct(
     throw productNotFound();
   }
   return product;
+}
+
+// Lists one page of the Products whose name or SKU contains the text, ordered
+// by SKU. Letter case and spaces around the text do not matter; a blank text
+// finds all Products. `total` counts all found Products.
+export async function listProducts(
+  prisma: PrismaClient,
+  search: string,
+  pageRequest: PageRequest,
+): Promise<{ products: Product[]; total: number }> {
+  const text = search.trim().toLowerCase();
+  // Raw SQL: Prisma's `contains` becomes LIKE, where "%" and "_" are wildcards.
+  // An empty text is found in every Product.
+  const fromMatching = Prisma.sql`
+    FROM "Product"
+    WHERE instr("nameLower", ${text}) > 0 OR instr("skuLower", ${text}) > 0`;
+  // One transaction, so that the Products and the total match.
+  return prisma.$transaction(async (tx) => {
+    const [{ total }] = await tx.$queryRaw<[{ total: bigint }]>`
+      SELECT count(*) AS "total" ${fromMatching}`;
+    const ids = await tx.$queryRaw<{ id: number }[]>`
+      SELECT "id" ${fromMatching} ORDER BY "skuLower"
+      LIMIT ${pageRequest.limit} OFFSET ${itemsBefore(pageRequest)}`;
+    const products = await tx.product.findMany({
+      where: { id: { in: ids.map(({ id }) => id) } },
+      orderBy: { skuLower: 'asc' },
+    });
+    return { products, total: Number(total) };
+  });
 }
 
 export function productNotFound(): DomainError {

@@ -142,10 +142,11 @@ unknown id.
 
 Every signed-in Staff member, Storekeeper or Admin, can use these endpoints.
 
-| Endpoint            | Access    | Request               | Result        |
-| ------------------- | --------- | --------------------- | ------------- |
-| `POST /products`    | signed in | `name`, `sku`, `unit` | `201` product |
-| `GET /products/:id` | signed in | —                     | `200` product |
+| Endpoint            | Access    | Request                                        | Result                 |
+| ------------------- | --------- | ---------------------------------------------- | ---------------------- |
+| `POST /products`    | signed in | `name`, `sku`, `unit`                          | `201` product          |
+| `GET /products`     | signed in | query: `search`, `page`, `limit`, all optional | `200` page of products |
+| `GET /products/:id` | signed in | —                                              | `200` product          |
 
 A product in a response has `id`, `name`, `sku`, `unit`, `balance` and
 `createdAt`. The `balance` of a new Product is `0`.
@@ -161,6 +162,27 @@ A product in a response has `id`, `name`, `sku`, `unit`, `balance` and
 Spaces around the name and the SKU are removed. A bad name, an unknown unit,
 or a missing or wrongly typed field returns `400 validation_failed`.
 `GET /products/:id` answers `404 not_found` for an unknown id.
+
+`GET /products` returns `{ items, total, page, limit }`. The Products are
+ordered by SKU without regard to letter case; Products with a Balance of 0 are
+included.
+
+- **`search`**: finds Products whose name or SKU contains the text in any
+  letter case, Ukrainian names included: `кава` finds `Кава мелена`. `%`, `_`
+  and `\` mean only themselves. Spaces around the text are ignored. A blank
+  `search` returns all Products.
+- **`page`**: starts at 1, default 1. A page past the end has no items.
+- **`limit`**: Products on one page, 1–200, default 50.
+
+`total` counts all found Products, not only the page. A `page` or `limit` that
+is out of range or not a whole number returns `400 validation_failed`.
+
+URL-encode Cyrillic text, for example with curl:
+
+```sh
+curl -G http://localhost:3000/products -H "Authorization: Bearer <token>" \
+  --data-urlencode "search=кава" -d page=1 -d limit=10
+```
 
 ## Configuration
 
@@ -196,7 +218,7 @@ prisma.config.ts   Prisma CLI config (database URL, migrations path)
 src/accounts/      Account rules, password policy and hashing, Admin bootstrap
 src/auth/          sign-in, sessions, the global auth guard
 src/cli/           CLI scripts (admin:create)
-src/common/        error shape, request validation, id parsing
+src/common/        error shape, request validation, id parsing, pagination
 src/health/        GET /health
 src/prisma/        PrismaService and PrismaModule
 src/products/      Products and their Balances (/products)
